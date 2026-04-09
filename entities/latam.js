@@ -1,0 +1,72 @@
+module.exports = [
+  {
+    id: 'lula-da-silva',
+    name: 'Lula da Silva',
+    title: 'Président du Brésil',
+    country: 'BR',
+    region: 'LATIN_AMERICA',
+    category: 'POLITICS',
+    subcategory: 'head-of-state',
+    influence: 'HIGH',
+    keywords: ['lula', 'lula da silva', 'brazil president'],
+    wikipedia: 'Luiz_Inácio_Lula_da_Silva',
+    coordinates: { lat: -15.7975, lng: -47.8919 },
+    description: 'Président du Brésil. Leader de la gauche latino-américaine.'
+  },
+  {
+    id: 'roberto-campos-neto',
+    name: 'Roberto Campos Neto',
+    title: 'Gouverneur Banque Centrale du Brésil',
+    country: 'BR',
+    region: 'LATIN_AMERICA',
+    category: 'FINANCE',
+    subcategory: 'central-banker',
+    influence: 'MEDIUM',
+    keywords: ['roberto campos neto', 'campos neto', 'banco central brasil'],
+    wikipedia: 'Roberto_Campos_Neto',
+    coordinates: { lat: -15.7975, lng: -47.8919 },
+    description: 'Gouverneur de la Banque Centrale du Brésil.'
+  },
+  {
+    id: 'jair-bolsonaro',
+    name: 'Jair Bolsonaro',
+    title: 'Ex-Président du Brésil',
+    country: 'BR',
+    region: 'LATIN_AMERICA',
+    category: 'POLITICS',
+    subcategory: 'head-of-state',
+    influence: 'MEDIUM',
+    keywords: ['jair bolsonaro', 'bolsonaro'],
+    wikipedia: 'Jair_Bolsonaro',
+    coordinates: { lat: -15.7975, lng: -47.8919 },
+    description: 'Ex-Président du Brésil. Figure populiste de droite.'
+  },
+  {
+    id: 'claudia-sheinbaum',
+    name: 'Claudia Sheinbaum',
+    title: 'Présidente du Mexique',
+    country: 'MX',
+    region: 'LATIN_AMERICA',
+    category: 'POLITICS',
+    subcategory: 'head-of-state',
+    influence: 'HIGH',
+    keywords: ['claudia sheinbaum', 'sheinbaum', 'mexico president'],
+    wikipedia: 'Claudia_Sheinbaum',
+    coordinates: { lat: 19.4326, lng: -99.1332 },
+    description: 'Présidente du Mexique. Première femme présidente du pays.'
+  },
+  {
+    id: 'javier-milei',
+    name: 'Javier Milei',
+    title: 'Président de l\'Argentine',
+    country: 'AR',
+    region: 'LATIN_AMERICA',
+    category: 'POLITICS',
+    subcategory: 'head-of-state',
+    influence: 'HIGH',
+    keywords: ['javier milei', 'milei', 'argentina president'],
+    wikipedia: 'Javier_Milei',
+    coordinates: { lat: -34.6037, lng: -58.3816 },
+    description: 'Président de l\'Argentine. Libertarien radical. Réformes économiques drastiques.'
+  }
+];

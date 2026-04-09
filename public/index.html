@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pulse World - Surveillance mondiale en temps r&eacute;el</title>
+  <link rel="stylesheet" href="/css/pulseworld.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+</head>
+<body>
+  <!-- Init Overlay — visible immediately while server boots -->
+  <div id="pwInitOverlay" class="pw-init-overlay">
+    <div class="pw-init-content">
+      <div class="pw-init-logo">PULSE <span>WORLD</span></div>
+      <div class="pw-init-subtitle" id="initSubtitle">Connexion au serveur...</div>
+      <div class="pw-init-steps" id="initSteps">
+        <div class="pw-init-step" id="initStep-database">
+          <div class="pw-init-step-icon pw-init-waiting"></div>
+          <span>Base de donn&eacute;es</span>
+          <span class="pw-init-step-status"></span>
+        </div>
+        <div class="pw-init-step" id="initStep-collectors">
+          <div class="pw-init-step-icon pw-init-waiting"></div>
+          <span>Collecteurs de donn&eacute;es</span>
+          <span class="pw-init-step-status"></span>
+        </div>
+        <div class="pw-init-step" id="initStep-ai">
+          <div class="pw-init-step-icon pw-init-waiting"></div>
+          <span>Mod&egrave;les IA (Ollama)</span>
+          <span class="pw-init-step-status"></span>
+        </div>
+        <div class="pw-init-step" id="initStep-oracle">
+          <div class="pw-init-step-icon pw-init-waiting"></div>
+          <span>Oracle Engine</span>
+          <span class="pw-init-step-status"></span>
+        </div>
+      </div>
+      <div class="pw-init-timer" id="initTimer">0s</div>
+    </div>
+  </div>
+  <script>
+    // Lightweight init overlay logic — runs before any heavy scripts
+    (function() {
+      var startTime = Date.now();
+      var overlay = document.getElementById('pwInitOverlay');
+      var subtitle = document.getElementById('initSubtitle');
+      var timer = document.getElementById('initTimer');
+      var dismissed = false;
+
+      // Timer update
+      var timerInterval = setInterval(function() {
+        var elapsed = Math.round((Date.now() - startTime) / 1000);
+        timer.textContent = elapsed + 's';
+      }, 1000);
+
+      function updateStep(name, status) {
+        var step = document.getElementById('initStep-' + name);
+        if (!step) return;
+        var icon = step.querySelector('.pw-init-step-icon');
+        var statusEl = step.querySelector('.pw-init-step-status');
+        // Remove all state classes
+        icon.className = 'pw-init-step-icon';
+        if (status === 'ready') {
+          icon.classList.add('pw-init-ready');
+          statusEl.textContent = '\u2713';
+          statusEl.style.color = '#10b981';
+        } else if (status === 'loading') {
+          icon.classList.add('pw-init-loading');
+          statusEl.textContent = '...';
+          statusEl.style.color = '#f59e0b';
+        } else if (status === 'unavailable') {
+          icon.classList.add('pw-init-unavailable');
+          statusEl.textContent = 'N/A';
+          statusEl.style.color = '#64748b';
+        } else {
+          icon.classList.add('pw-init-waiting');
+          statusEl.textContent = '';
+        }
+      }
+
+      function dismissOverlay() {
+        if (dismissed) return;
+        dismissed = true;
+        clearInterval(timerInterval);
+        overlay.classList.add('pw-init-done');
+        setTimeout(function() { overlay.style.display = 'none'; }, 600);
+      }
+
+      // Poll /api/init-status every 1s until ready
+      var pollInterval = setInterval(function() {
+        fetch('/api/init-status').then(function(r) { return r.json(); }).then(function(data) {
+          subtitle.textContent = 'Initialisation du syst\u00e8me...';
+          updateStep('database', data.database);
+          updateStep('collectors', data.collectors);
+          updateStep('ai', data.ai);
+          updateStep('oracle', data.oracle);
+
+          // Dismiss when DB + collectors are ready (don't wait for AI)
+          if (data.database === 'ready' && data.collectors === 'ready') {
+            clearInterval(pollInterval);
+            subtitle.textContent = 'Syst\u00e8me pr\u00eat !';
+            setTimeout(dismissOverlay, 800);
+          }
+        }).catch(function() {
+          subtitle.textContent = 'En attente du serveur...';
+        });
+      }, 1000);
+
+      // Also listen for Socket.IO init_progress (faster than polling)
+      window._pwInitOverlayUpdate = function(data) {
+        if (dismissed) return;
+        updateStep('database', data.database);
+        updateStep('collectors', data.collectors);
+        updateStep('ai', data.ai);
+        updateStep('oracle', data.oracle);
+        if (data.database === 'ready' && data.collectors === 'ready') {
+          clearInterval(pollInterval);
+          subtitle.textContent = 'Syst\u00e8me pr\u00eat !';
+          setTimeout(dismissOverlay, 800);
+        }
+      };
+
+      // Safety: dismiss after 60s no matter what
+      setTimeout(function() {
+        if (!dismissed) {
+          subtitle.textContent = 'Chargement en cours...';
+          dismissOverlay();
+        }
+      }, 60000);
+    })();
+  </script>
+
+  <script src="/js/i18n.js"></script>
+  <script src="/js/navigation.js"></script>
+
+  <div class="pw-container">
+    <!-- Header -->
+    <div class="pw-glass pw-header">
+      <div>
+        <div class="pw-header-title">PULSE <span>WORLD</span></div>
+        <div style="font-size:0.75rem;color:var(--pw-text-muted);margin-top:2px;" data-i18n="header.subtitle">
+          Surveillance mondiale en temps r&eacute;el
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;">
+        <div id="lastUpdate" style="font-size:0.72rem;color:var(--pw-text-muted);"></div>
+        <div class="pw-live-badge"><div class="dot"></div> <span data-i18n="header.live">LIVE</span></div>
+      </div>
+    </div>
+
+    <!-- Stats Bar -->
+    <div class="pw-glass pw-stats-bar">
+      <div class="pw-stat-item pw-stat-secondary">
+        <div class="pw-stat-value" id="statTotal">0</div>
+        <div class="pw-stat-label">
+          <span data-i18n="stat.total">Total &eacute;v&eacute;nements</span>
+          <span class="pw-info-icon" data-pw-tip-title="Total" data-pw-tip-key="stat_total" onclick="PW.handleInfoClick(event)">?</span>
+        </div>
+      </div>
+      <div class="pw-stat-item pw-stat-primary">
+        <div class="pw-stat-value" id="statToday">0</div>
+        <div class="pw-stat-label">
+          <span data-i18n="stat.today">Aujourd'hui</span>
+          <span class="pw-info-icon" data-pw-tip-title="Aujourd'hui" data-pw-tip-key="stat_today" onclick="PW.handleInfoClick(event)">?</span>
+        </div>
+      </div>
+      <div class="pw-stat-item pw-stat-primary">
+        <div class="pw-stat-value" id="stat24h">0</div>
+        <div class="pw-stat-label">
+          <span data-i18n="stat.24h">Derni&egrave;res 24h</span>
+          <span class="pw-info-icon" data-pw-tip-title="24h" data-pw-tip-key="stat_24h" onclick="PW.handleInfoClick(event)">?</span>
+        </div>
+      </div>
+      <div class="pw-stat-item pw-stat-secondary">
+        <div class="pw-stat-value" id="statEntities">0</div>
+        <div class="pw-stat-label">
+          <span data-i18n="stat.entities">Entit&eacute;s suivies</span>
+          <span class="pw-info-icon" data-pw-tip-title="Entit&eacute;s" data-pw-tip-key="stat_entities" onclick="PW.handleInfoClick(event)">?</span>
+        </div>
+      </div>
+      <div class="pw-stat-item pw-stat-secondary">
+        <div class="pw-stat-value" id="statSources">0/5</div>
+        <div class="pw-stat-label">
+          <span data-i18n="stat.sources">Sources actives</span>
+          <span class="pw-info-icon" data-pw-tip-title="Sources" data-pw-tip-key="stat_sources" onclick="PW.handleInfoClick(event)">?</span>
+        </div>
+      </div>
+      <div class="pw-stat-item pw-stat-primary">
+        <div class="pw-stat-value" id="statAvgImpact" style="font-size:1.1rem;">--</div>
+        <div class="pw-stat-label">
+          <span>Impact moy. 24h</span>
+          <span class="pw-info-icon" data-pw-tip-title="Impact moyen" data-pw-tip-key="avg_impact" onclick="PW.handleInfoClick(event)">?</span>
+        </div>
+        <div class="pw-impact-scale" id="impactScale">
+          <div class="pw-impact-scale-fill" id="impactScaleFill"></div>
+        </div>
+        <div class="pw-impact-scale-labels">
+          <span>Calme</span><span>Mod&eacute;r&eacute;</span><span>&Eacute;lev&eacute;</span><span>Critique</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- World Summary + Tension Indicator (prominent position) -->
+    <div class="pw-glass pw-world-summary-top" id="worldSummarySection" style="display:none;">
+      <div class="pw-world-summary-header">
+        <div>
+          <div class="pw-section-title" style="margin-bottom:2px;">R&eacute;sum&eacute; mondial IA</div>
+          <div class="pw-section-subtitle">Synth&egrave;se IA des faits marquants des derni&egrave;res 24h</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:16px;">
+          <div id="worldSummaryMeta" style="font-size:0.65rem;color:var(--pw-text-muted);"></div>
+          <div class="pw-world-score" id="worldScoreSection" style="display:none;">
+            <div class="pw-world-score-value" id="worldScoreValue">--</div>
+            <div class="pw-world-score-label" id="worldScoreLabel">--</div>
+          </div>
+        </div>
+      </div>
+      <div id="worldSummary" style="padding:8px 0;font-size:0.82rem;color:var(--pw-text-secondary);line-height:1.6;"></div>
+    </div>
+
+    <!-- Global Tension Indicator -->
+    <div class="pw-glass pw-tension-section" id="tensionSection" style="display:none;">
+      <div class="pw-tension-header">
+        <div class="pw-section-title" style="margin-bottom:0;">Indicateur de tension mondiale</div>
+        <span class="pw-info-icon" data-pw-tip-title="Tension" data-pw-tip-key="tension_indicator" onclick="PW.handleInfoClick(event)">?</span>
+      </div>
+      <div class="pw-tension-body">
+        <div class="pw-tension-gauge">
+          <svg viewBox="0 0 200 120" class="pw-tension-svg">
+            <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="12" stroke-linecap="round"/>
+            <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" id="tensionArc" stroke="#10b981" stroke-width="12" stroke-linecap="round" stroke-dasharray="0 251"/>
+            <text x="100" y="82" text-anchor="middle" id="tensionValue" style="font-size:2.2rem;font-weight:800;fill:#f1f5f9;">--</text>
+            <text x="100" y="102" text-anchor="middle" id="tensionLabel" style="font-size:0.7rem;fill:var(--pw-text-muted);text-transform:uppercase;letter-spacing:1px;">--</text>
+          </svg>
+        </div>
+        <div class="pw-tension-components" id="tensionComponents"></div>
+      </div>
+    </div>
+
+    <!-- Ticker Toggle + Market Ticker Bar -->
+    <div class="pw-ticker-wrapper">
+      <button class="pw-ticker-toggle" id="tickerToggleBtn" onclick="PW.toggleTicker()" data-i18n="ticker.toggle_hide">&#x25B2; Masquer march&eacute;s</button>
+      <div class="pw-glass pw-ticker-bar" id="marketTicker" style="display:none;flex:1;">
+        <div class="pw-ticker-scroll" id="dashTickerScroll"></div>
+      </div>
+      <span class="pw-info-icon" data-pw-tip-title="March&eacute;s" data-pw-tip-key="ticker_bar" onclick="PW.handleInfoClick(event)" style="margin-left:4px;">?</span>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="pw-glass pw-filter-bar">
+      <select class="pw-filter-select" id="filterSource">
+        <option value="" data-i18n="filter.all_sources">Toutes sources</option>
+        <option value="rss">RSS</option>
+        <option value="gdelt">GDELT</option>
+        <option value="wikipedia">Wikipedia</option>
+        <option value="hackernews">Hacker News</option>
+        <option value="NASA_FIRMS">NASA FIRMS</option>
+        <option value="Finnhub">Finnhub</option>
+        <option value="USGS">USGS</option>
+        <option value="FRED">FRED</option>
+        <option value="calendar">Calendar</option>
+        <option value="polymarket">Polymarket</option>
+        <option disabled>&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;&#9472;</option>
+        <option value="__exclude_raw__">Exclure donn. brutes</option>
+      </select>
+      <select class="pw-filter-select" id="filterCategory">
+        <option value="" data-i18n="filter.all_categories">Toutes cat&eacute;gories</option>
+        <option value="POLITICS" data-i18n="filter.category.politics">Politique</option>
+        <option value="TECH" data-i18n="filter.category.tech">Tech</option>
+        <option value="FINANCE" data-i18n="filter.category.finance">Finance</option>
+        <option value="MILITARY" data-i18n="filter.category.military">D&eacute;fense</option>
+        <option value="ORGANIZATION" data-i18n="filter.category.organization">Organisations</option>
+      </select>
+      <select class="pw-filter-select" id="filterRegion">
+        <option value="" data-i18n="filter.all_regions">Toutes r&eacute;gions</option>
+        <option value="NORTH_AMERICA" data-i18n="filter.region.north_america">Am&eacute;rique du Nord</option>
+        <option value="EUROPE" data-i18n="filter.region.europe">Europe</option>
+        <option value="ASIA" data-i18n="filter.region.asia">Asie</option>
+        <option value="MIDDLE_EAST" data-i18n="filter.region.middle_east">Moyen-Orient</option>
+        <option value="LATIN_AMERICA" data-i18n="filter.region.latin_america">Am&eacute;rique latine</option>
+        <option value="AFRICA" data-i18n="filter.region.africa">Afrique</option>
+      </select>
+      <select class="pw-filter-select" id="filterSentiment">
+        <option value="">Tout sentiment</option>
+        <option value="very_negative">&#128308; Tr&egrave;s n&eacute;gatif</option>
+        <option value="negative">&#128992; N&eacute;gatif</option>
+        <option value="neutral">&#9898; Neutre</option>
+        <option value="positive">&#128994; Positif</option>
+        <option value="very_positive">&#9989; Tr&egrave;s positif</option>
+      </select>
+      <select class="pw-filter-select" id="filterSort">
+        <option value="date_desc">Plus r&eacute;cents</option>
+        <option value="impact_desc">Impact &#8595;</option>
+        <option value="impact_asc">Impact &#8593;</option>
+        <option value="sentiment_neg">N&eacute;gatif d'abord</option>
+        <option value="sentiment_pos">Positif d'abord</option>
+      </select>
+      <input type="text" class="pw-filter-input" id="filterSearch" placeholder="Rechercher des &eacute;v&eacute;nements..." data-i18n="filter.search">
+      <div class="pw-impact-filters" id="impactFilters">
+        <span style="font-size:0.68rem;color:var(--pw-text-muted);" data-i18n="filter.impact">Impact :</span>
+        <span class="pw-info-icon" data-pw-tip-title="Impact" data-pw-tip-key="impact_filter" onclick="PW.handleInfoClick(event)">?</span>
+        <button class="pw-impact-filter-btn active" data-min-score="0" data-i18n="filter.all">Tout</button>
+        <button class="pw-impact-filter-btn" data-min-score="20">20+</button>
+        <button class="pw-impact-filter-btn" data-min-score="40">40+</button>
+        <button class="pw-impact-filter-btn" data-min-score="60">60+</button>
+        <button class="pw-impact-filter-btn" data-min-score="80">80+</button>
+      </div>
+    </div>
+
+    <!-- FIRMS Map: Conflicts & Heat Anomalies -->
+    <div class="pw-glass pw-firms-map-section" id="firmsMapSection" style="display:none;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <div>
+          <div class="pw-section-title" style="margin-bottom:2px;">Carte des conflits &amp; anomalies thermiques</div>
+          <div class="pw-section-subtitle">Donn&eacute;es satellite NASA FIRMS (derni&egrave;res 24h)</div>
+        </div>
+        <div class="pw-map-toggles">
+          <button class="pw-map-toggle active" data-layer="all" onclick="toggleMapLayer('all')">Tout</button>
+          <button class="pw-map-toggle" data-layer="conflict" onclick="toggleMapLayer('conflict')">Conflits</button>
+          <button class="pw-map-toggle" data-layer="heat" onclick="toggleMapLayer('heat')">Anomalies</button>
+        </div>
+      </div>
+      <div id="firmsMap" style="height:350px;border-radius:var(--pw-radius-md);background:#0a0e1a;"></div>
+      <div id="firmsMapLegend" class="pw-map-legend">
+        <span class="pw-map-legend-item"><span class="pw-map-legend-dot" style="background:#ef4444;"></span> Conflit/Frappe</span>
+        <span class="pw-map-legend-item"><span class="pw-map-legend-dot" style="background:#f59e0b;"></span> Anomalie thermique</span>
+      </div>
+    </div>
+
+    <!-- Major Events Section -->
+    <div class="pw-glass pw-major-events" id="majorEventsSection" style="display:none;">
+      <div class="pw-section-title" data-i18n="section.major_events">&Eacute;v&eacute;nements majeurs</div>
+      <div class="pw-major-events-grid" id="majorEventsGrid"></div>
+    </div>
+
+    <!-- Main Layout: Feed + Sidebar -->
+    <div class="pw-main-layout">
+      <!-- Event Feed -->
+      <div class="pw-glass">
+        <div class="pw-section-title">
+          <span data-i18n="section.feed">Fil d'actualit&eacute;s</span>
+          <span id="feedCount" style="float:right;font-weight:400;color:var(--pw-text-muted);font-size:0.75rem;text-transform:none;"></span>
+        </div>
+        <div class="pw-section-subtitle" data-i18n="section.feed_subtitle">Flux en temps r&eacute;el des &eacute;v&eacute;nements mondiaux, tri&eacute;s par r&eacute;cence</div>
+        <div class="pw-new-events-banner" id="newEventsBanner" onclick="scrollToTopAndShow()">
+          <span id="newEventsCount">0</span> <span data-i18n="feed.new_events">nouveaux &eacute;v&eacute;nements</span>
+        </div>
+        <div class="pw-feed" id="eventFeed">
+          <div class="pw-loading"><div class="pw-spinner"></div> <span data-i18n="feed.loading">Chargement des &eacute;v&eacute;nements...</span></div>
+        </div>
+        <div id="feedSentinel" style="height:1px;"></div>
+        <div id="feedEndMessage" style="display:none;text-align:center;padding:20px;color:var(--pw-text-muted);font-size:0.78rem;"></div>
+      </div>
+
+      <!-- Sidebar -->
+      <div class="pw-sidebar">
+        <!-- Top Entities -->
+        <div class="pw-glass pw-sidebar-section">
+          <div class="pw-sidebar-title-row" onclick="PW.toggleSidebarSection('topEntities')">
+            <div>
+              <div class="pw-sidebar-title" data-i18n="section.trending">Entit&eacute;s en tendance (24h)</div>
+              <div class="pw-section-subtitle" data-i18n="section.trending_subtitle">Personnes et organisations les plus mentionn&eacute;es</div>
+            </div>
+            <span class="pw-sidebar-collapse-toggle" data-collapse-target="topEntities">&#x25BC;</span>
+            <span class="pw-info-icon" data-pw-tip-title="Tendance" data-pw-tip-key="trending_entities" onclick="event.stopPropagation();PW.handleInfoClick(event)">?</span>
+          </div>
+          <div id="topEntities">
+            <div class="pw-loading"><div class="pw-spinner"></div></div>
+          </div>
+        </div>
+
+        <!-- Source Status -->
+        <div class="pw-glass pw-sidebar-section">
+          <div class="pw-sidebar-title-row" onclick="PW.toggleSidebarSection('sourceStatus')">
+            <div>
+              <div class="pw-sidebar-title" data-i18n="section.sources">&Eacute;tat des sources</div>
+              <div class="pw-section-subtitle" data-i18n="section.sources_subtitle">Connexion et activit&eacute; des flux de donn&eacute;es</div>
+            </div>
+            <span class="pw-sidebar-collapse-toggle" data-collapse-target="sourceStatus">&#x25BC;</span>
+            <span class="pw-info-icon" data-pw-tip-title="Sources" data-pw-tip-key="source_status" onclick="event.stopPropagation();PW.handleInfoClick(event)">?</span>
+          </div>
+          <div id="sourceStatus">
+            <div class="pw-loading"><div class="pw-spinner"></div></div>
+          </div>
+        </div>
+
+        <!-- AI Status (Phase 2B) -->
+        <div class="pw-glass pw-sidebar-section pw-ai-status" id="aiStatusSection" style="display:none;">
+          <div class="pw-sidebar-title-row" onclick="PW.toggleSidebarSection('aiStatus')">
+            <div>
+              <div class="pw-sidebar-title" data-i18n="section.ai">Analyse IA</div>
+              <div class="pw-section-subtitle" data-i18n="section.ai_subtitle">Moteur d'analyse automatique des &eacute;v&eacute;nements</div>
+            </div>
+            <span class="pw-sidebar-collapse-toggle" data-collapse-target="aiStatus">&#x25BC;</span>
+            <span class="pw-info-icon" data-pw-tip-title="IA" data-pw-tip-key="ai_analysis" onclick="event.stopPropagation();PW.handleInfoClick(event)">?</span>
+          </div>
+          <div id="aiStatus"></div>
+        </div>
+
+        <!-- Oracle Widget -->
+        <div class="pw-glass pw-sidebar-section" id="oracleWidgetSection" style="display:none;">
+          <div class="pw-sidebar-title-row" onclick="PW.toggleSidebarSection('oracleWidget')">
+            <div>
+              <div class="pw-sidebar-title">&#x1F52E; <span data-i18n="section.oracle_widget">Oracle Engine</span></div>
+              <div class="pw-section-subtitle" data-i18n="section.oracle_widget_subtitle">Pr&eacute;dictions actives du moteur</div>
+            </div>
+            <span class="pw-sidebar-collapse-toggle" data-collapse-target="oracleWidget">&#x25BC;</span>
+            <span class="pw-info-icon" data-pw-tip-title="Oracle" data-pw-tip-key="oracle_widget" onclick="event.stopPropagation();PW.handleInfoClick(event)">?</span>
+          </div>
+          <div id="oracleWidget"></div>
+        </div>
+
+        <!-- Calendar Widget -->
+        <div class="pw-glass pw-sidebar-section" id="calendarWidgetSection" style="display:none;">
+          <div class="pw-sidebar-title-row" onclick="PW.toggleSidebarSection('calendarWidget')">
+            <div>
+              <div class="pw-sidebar-title">&#x1F4C5; <span data-i18n="section.calendar">Prochains &eacute;v&eacute;nements</span></div>
+              <div class="pw-section-subtitle" data-i18n="section.calendar_subtitle">Earnings et &eacute;v&eacute;nements programm&eacute;s</div>
+            </div>
+            <span class="pw-sidebar-collapse-toggle" data-collapse-target="calendarWidget">&#x25BC;</span>
+            <span class="pw-info-icon" data-pw-tip-title="Calendrier" data-pw-tip-key="calendar_widget" onclick="event.stopPropagation();PW.handleInfoClick(event)">?</span>
+          </div>
+          <div id="calendarWidget"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/ui.js"></script>
+  <script>
+    // ─── State ──────────────────────────────────────────────────
+    let entitiesMap = new Map();
+    let currentPage = 1;
+    let hasMore = true;
+    let pendingNewEvents = [];
+    let userHasScrolled = false;
+    let currentMinScore = 0;
+
+    const socket = io();
+    const feed = document.getElementById('eventFeed');
+    const newEventsBanner = document.getElementById('newEventsBanner');
+
+    // Forward Socket.IO init progress to the overlay
+    socket.on('init_progress', function(data) {
+      if (window._pwInitOverlayUpdate) {
+        window._pwInitOverlayUpdate(data);
+      }
+    });
+
+    // ─── Init ───────────────────────────────────────────────────
+    async function init() {
+      // Register all tooltip explanations
+      PW.registerAllExplanations();
+
+      // Init sidebar collapse states
+      PW.initSidebarCollapse();
+
+      // Init ticker collapse state
+      PW.initTickerCollapse();
+
+      // Load entity data for badges
+      try {
+        const res = await PW.fetchAPI('/api/entities');
+        for (const entity of res.data) {
+          entitiesMap.set(entity.id, entity);
+        }
+      } catch (e) {
+        console.error('Failed to load entities:', e);
+      }
+
+      // Load initial events
+      loadEvents();
+      loadTopEntities();
+      loadDashboardTicker();
+      loadMajorEvents();
+
+      // Setup filters
+      const applyFilters = PW.debounce(function() {
+        currentPage = 1;
+        hasMore = true;
+        loadEvents();
+      }, 300);
+
+      document.getElementById('filterSource').addEventListener('change', applyFilters);
+      document.getElementById('filterCategory').addEventListener('change', applyFilters);
+      document.getElementById('filterRegion').addEventListener('change', applyFilters);
+      document.getElementById('filterSearch').addEventListener('input', applyFilters);
+      document.getElementById('filterSentiment').addEventListener('change', applyFilters);
+      document.getElementById('filterSort').addEventListener('change', applyFilters);
+
+      // Impact filter buttons (Phase 2B)
+      document.getElementById('impactFilters').addEventListener('click', function(e) {
+        var btn = e.target.closest('.pw-impact-filter-btn');
+        if (!btn) return;
+        document.querySelectorAll('.pw-impact-filter-btn').forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        currentMinScore = parseInt(btn.getAttribute('data-min-score')) || 0;
+        currentPage = 1;
+        hasMore = true;
+        loadEvents();
+      });
+
+      // Load AI status (Phase 2B)
+      loadAiStatus();
+
+      // Load world summary (AI)
+      loadWorldSummary();
+      setInterval(loadWorldSummary, 30 * 60 * 1000);
+
+      // Load impact summary + tension indicator
+      loadImpactSummary();
+      loadTensionIndicator();
+      setInterval(loadImpactSummary, 5 * 60 * 1000);
+      setInterval(loadTensionIndicator, 10 * 60 * 1000);
+
+      // Load Oracle widget
+      loadOracleWidget();
+
+      // Load Calendar widget
+      loadCalendarWidget();
+
+      // Track scroll
+      window.addEventListener('scroll', PW.throttle(function() {
+        userHasScrolled = window.scrollY > 300;
+        if (!userHasScrolled && pendingNewEvents.length > 0) {
+          flushPendingEvents();
+        }
+      }, 200));
+    }
+
+    // ─── Load Events ────────────────────────────────────────────
+    async function loadEvents() {
+      const filters = getFilters();
+      const params = new URLSearchParams(filters);
+      params.set('page', currentPage);
+      params.set('limit', 50);
+
+      try {
+        const result = await PW.fetchAPI('/api/events?' + params.toString());
+
+        if (currentPage === 1) {
+          feed.innerHTML = '';
+        }
+
+        if (result.data.length === 0 && currentPage === 1) {
+          var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+          feed.innerHTML = '<div class="pw-feed-empty">' + t('feed.empty') + '</div>';
+        }
+
+        let displayData = result.data;
+        const excludeRaw = document.getElementById('filterSource').value === '__exclude_raw__';
+        if (excludeRaw) {
+          displayData = displayData.filter(function(e) {
+            var src = (e.source || '').toUpperCase();
+            return src !== 'NASA_FIRMS' && src !== 'FINNHUB';
+          });
+        }
+
+        for (const event of displayData) {
+          feed.insertAdjacentHTML('beforeend', PW.createEventCardHTML(event, entitiesMap));
+        }
+
+        hasMore = result.pagination.hasNext;
+        // Update sentinel state
+        var endMsg = document.getElementById('feedEndMessage');
+        if (!hasMore && result.data.length > 0) {
+          endMsg.style.display = '';
+          endMsg.textContent = 'Fin des \u00e9v\u00e9nements';
+        } else {
+          endMsg.style.display = 'none';
+        }
+        var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+        document.getElementById('feedCount').textContent = result.pagination.total + ' ' + t('feed.events_count');
+      } catch (e) {
+        console.error('Failed to load events:', e);
+        if (currentPage === 1) {
+          var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+          feed.innerHTML = '<div class="pw-feed-empty">' + t('feed.error') + '</div>';
+        }
+      }
+    }
+
+    var isLoadingMore = false;
+
+    // Infinite scroll via IntersectionObserver
+    var feedObserver = new IntersectionObserver(function(entries) {
+      if (entries[0].isIntersecting && hasMore && !isLoadingMore) {
+        isLoadingMore = true;
+        currentPage++;
+        loadEvents().then(function() { isLoadingMore = false; }).catch(function() { isLoadingMore = false; });
+      }
+    }, { rootMargin: '400px' });
+    feedObserver.observe(document.getElementById('feedSentinel'));
+
+    function getFilters() {
+      const filters = {};
+      const source = document.getElementById('filterSource').value;
+      const category = document.getElementById('filterCategory').value;
+      const region = document.getElementById('filterRegion').value;
+      const search = document.getElementById('filterSearch').value.trim();
+      const sentiment = document.getElementById('filterSentiment').value;
+      const sort = document.getElementById('filterSort').value;
+
+      if (source && source !== '__exclude_raw__') filters.source = source;
+      if (category) filters.category = category;
+      if (region) filters.region = region;
+      if (search) filters.search = search;
+      if (sentiment) filters.sentiment = sentiment;
+      if (sort && sort !== 'date_desc') filters.sort = sort;
+      if (currentMinScore > 0) filters.min_score = currentMinScore;
+
+      return filters;
+    }
+
+    // ─── Top Entities ───────────────────────────────────────────
+    async function loadTopEntities() {
+      try {
+        const result = await PW.fetchAPI('/api/entities/top?hours=24&limit=15');
+        const container = document.getElementById('topEntities');
+
+        if (result.data.length === 0) {
+          var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+          container.innerHTML = '<div style="color:var(--pw-text-muted);font-size:0.8rem;padding:8px;">' + t('sidebar.no_trending') + '</div>';
+          return;
+        }
+
+        container.innerHTML = result.data.map(function(item, i) {
+          var entity = item.entity;
+          var cat = entity.category || '';
+          return '<a href="/entity?id=' + entity.id + '" class="pw-entity-item">' +
+            '<div class="pw-entity-item-info">' +
+              '<span class="pw-entity-rank">#' + (i + 1) + '</span>' +
+              '<span class="pw-entity-item-name">' + PW.escapeHtml(entity.name) + '</span>' +
+              '<span class="pw-badge pw-badge-category ' + cat + '" style="font-size:0.6rem;">' + cat + '</span>' +
+            '</div>' +
+            '<span class="pw-entity-item-count">' + item.count + '</span>' +
+          '</a>';
+        }).join('');
+      } catch (e) {
+        console.error('Failed to load top entities:', e);
+      }
+    }
+
+    // ─── Socket.IO ──────────────────────────────────────────────
+    socket.on('initial_state', function(data) {
+      updateStats(data.stats);
+      updateSourceStatus(data.sourceStats);
+      var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+      document.getElementById('lastUpdate').textContent = t('header.updated') + ' ' + new Date().toLocaleTimeString('fr-FR');
+    });
+
+    socket.on('new_events', function(data) {
+      if (!data.events || data.events.length === 0) return;
+
+      var events = data.events.map(function(evt) {
+        return {
+          ...evt,
+          entity_ids: typeof evt.entity_ids === 'string' ? JSON.parse(evt.entity_ids) : evt.entity_ids,
+          categories: typeof evt.categories === 'string' ? JSON.parse(evt.categories) : evt.categories,
+          regions: typeof evt.regions === 'string' ? JSON.parse(evt.regions) : evt.regions
+        };
+      });
+
+      var filters = getFilters();
+      var hasFilters = Object.keys(filters).length > 0;
+
+      if (hasFilters) {
+        loadEvents();
+        return;
+      }
+
+      if (userHasScrolled) {
+        pendingNewEvents.push(...events);
+        newEventsBanner.style.display = '';
+        document.getElementById('newEventsCount').textContent = pendingNewEvents.length;
+      } else {
+        for (var i = events.length - 1; i >= 0; i--) {
+          var html = PW.createEventCardHTML(events[i], entitiesMap);
+          var emptyMsg = feed.querySelector('.pw-feed-empty');
+          if (emptyMsg) emptyMsg.remove();
+          feed.insertAdjacentHTML('afterbegin', html);
+          var firstCard = feed.firstElementChild;
+          if (firstCard) firstCard.classList.add('new-event');
+        }
+      }
+
+      loadTopEntities();
+      var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+      document.getElementById('lastUpdate').textContent = t('header.updated') + ' ' + new Date().toLocaleTimeString('fr-FR');
+    });
+
+    socket.on('collection_update', function(data) {
+      PW.fetchAPI('/api/stats/sources').then(function(stats) {
+        updateSourceStatus(stats);
+      });
+      PW.fetchAPI('/api/stats').then(function(stats) {
+        updateStats(stats);
+      });
+    });
+
+    socket.on('entity_trending', function(data) {
+      // Refresh trending sidebar (no toast)
+      loadTopEntities();
+    });
+
+    socket.on('market_update', function(data) {
+      if (data && data.quotes && data.quotes.length > 0) {
+        renderDashboardTicker(data.quotes, null);
+      }
+    });
+
+    socket.on('initial_market_state', function(data) {
+      if (data) {
+        renderDashboardTicker(data.prices || [], data.crypto || []);
+      }
+    });
+
+    // ─── UI Updates ─────────────────────────────────────────────
+    function updateStats(stats) {
+      PW.animateCounter('statTotal', stats.totalEvents || 0);
+      PW.animateCounter('statToday', stats.todayEvents || 0);
+      PW.animateCounter('stat24h', stats.events24h || 0);
+      PW.animateCounter('statEntities', stats.trackedEntities || 0);
+      var activeSrc = stats.activeSources || 0;
+      var totalSrc = stats.totalSources || activeSrc;
+      document.getElementById('statSources').textContent = activeSrc + '/' + totalSrc;
+    }
+
+    function updateSourceStatus(stats) {
+      var container = document.getElementById('sourceStatus');
+      var labels = {
+        rss: 'Flux RSS', gdelt: 'GDELT', reddit: 'Reddit', wikipedia: 'Wikip\u00e9dia',
+        hackernews: 'Hacker News', finance: 'Finance', polymarket: 'Polymarket',
+        google_trends: 'Trends', fred: 'FRED', firms: 'NASA FIRMS',
+        usgs: 'USGS S\u00e9ismes', finnhub_news: 'Finnhub News', finnhub_daily: 'Finnhub Daily',
+        yahoo_earnings: 'Earnings', investing_calendar: 'Calendrier \u00c9co'
+      };
+      var sources = Object.keys(stats).filter(function(k) { return typeof stats[k] === 'object' && stats[k] !== null; });
+      // Sort: active first, then by label
+      sources.sort(function(a, b) {
+        var aActive = stats[a] && stats[a].lastRun && stats[a].today.totalFound > 0;
+        var bActive = stats[b] && stats[b].lastRun && stats[b].today.totalFound > 0;
+        if (aActive && !bActive) return -1;
+        if (!aActive && bActive) return 1;
+        return (labels[a] || a).localeCompare(labels[b] || b);
+      });
+      var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+
+      container.innerHTML = sources.map(function(src) {
+        var info = stats[src];
+        var isActive = info && info.lastRun && info.today.totalFound > 0;
+        var hasError = info && info.lastRun && info.lastRun.errors > 0;
+        var statusClass = isActive ? 'active' : (hasError ? 'error' : 'idle');
+
+        var detail = '';
+        var tooltip = '';
+        if (info && info.lastRun) {
+          detail = info.today.totalNew + ' ' + t('sidebar.new_today');
+          if (hasError) {
+            var errCount = info.today.totalErrors || info.lastRun.errors || 0;
+            tooltip = errCount + ' erreur' + (errCount !== 1 ? 's' : '') + ' | Dernier : ' + info.lastRun.duration_ms + 'ms';
+          } else {
+            tooltip = 'Trouv\u00e9s : ' + info.today.totalFound + ' | Nouveaux : ' + info.today.totalNew + ' | Dernier : ' + info.lastRun.duration_ms + 'ms';
+          }
+        } else {
+          detail = t('sidebar.not_started');
+          tooltip = 'En attente du premier cycle de collecte';
+        }
+
+        return '<div class="pw-source-item" title="' + PW.escapeHtml(tooltip) + '">' +
+          '<div style="display:flex;align-items:center;gap:8px;">' +
+            '<div class="pw-source-status ' + statusClass + '"></div>' +
+            '<span class="pw-badge pw-badge-source ' + src + '">' + src + '</span>' +
+            '<span style="font-size:0.8rem;color:var(--pw-text-secondary);">' + labels[src] + '</span>' +
+          '</div>' +
+          '<span style="font-size:0.7rem;color:' + (hasError ? 'var(--pw-error)' : 'var(--pw-text-muted)') + ';">' + detail + (hasError ? ' !' : '') + '</span>' +
+        '</div>';
+      }).join('');
+    }
+
+    function scrollToTopAndShow() {
+      flushPendingEvents();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function flushPendingEvents() {
+      for (var i = pendingNewEvents.length - 1; i >= 0; i--) {
+        var html = PW.createEventCardHTML(pendingNewEvents[i], entitiesMap);
+        var emptyMsg = feed.querySelector('.pw-feed-empty');
+        if (emptyMsg) emptyMsg.remove();
+        feed.insertAdjacentHTML('afterbegin', html);
+      }
+      pendingNewEvents = [];
+      newEventsBanner.style.display = 'none';
+    }
+
+    // ─── Dashboard Ticker ──────────────────────────────────────
+
+    async function loadDashboardTicker() {
+      try {
+        var data = await PW.fetchAPI('/api/markets/overview');
+        if (data && (data.prices.length > 0 || data.crypto.length > 0)) {
+          renderDashboardTicker(data.prices, data.crypto);
+        }
+      } catch (e) {
+        // Market data not yet available — ticker stays hidden
+      }
+    }
+
+    function renderDashboardTicker(prices, crypto) {
+      var container = document.getElementById('dashTickerScroll');
+      var tickerBar = document.getElementById('marketTicker');
+      if (!container || !tickerBar) return;
+
+      var items = [];
+      var keyTickers = ['^GSPC','^DJI','^IXIC','^FTSE','^FCHI','^GDAXI','^N225','^HSI','^VIX','GC=F','CL=F','EURUSD=X','BTC-USD','ETH-USD'];
+
+      var priceMap = {};
+      (prices || []).forEach(function(p) { priceMap[p.ticker] = p; });
+
+      if (crypto && crypto.length > 0) {
+        crypto.forEach(function(c) {
+          if (c.symbol === 'btc') priceMap['BTC-USD'] = { ticker:'BTC-USD', price:c.price_usd, change_pct:c.change_24h_pct };
+          if (c.symbol === 'eth') priceMap['ETH-USD'] = { ticker:'ETH-USD', price:c.price_usd, change_pct:c.change_24h_pct };
+        });
+      }
+
+      keyTickers.forEach(function(ticker) {
+        var p = priceMap[ticker];
+        if (!p) return;
+        var name = PW.getTickerName(ticker);
+        var pct = (p.change_pct || 0);
+        var sign = pct >= 0 ? '+' : '';
+        var cls = pct >= 0 ? 'up' : 'down';
+        var priceStr = p.price >= 1000 ? p.price.toLocaleString(undefined, {maximumFractionDigits:0}) :
+                       p.price >= 1 ? p.price.toFixed(2) : p.price.toFixed(4);
+        items.push(
+          '<div class="pw-ticker-item">' +
+            '<span class="pw-ticker-symbol">' + name + '</span> ' +
+            '<span class="pw-ticker-price">' + priceStr + '</span> ' +
+            '<span class="pw-ticker-change ' + cls + '">' + sign + pct.toFixed(2) + '%</span>' +
+          '</div>'
+        );
+      });
+
+      if (items.length === 0) return;
+
+      var html = items.join('') + items.join('');
+      container.innerHTML = html;
+      tickerBar.style.display = '';
+    }
+
+    // ─── AI Analysis (Phase 2B) ─────────────────────────────────
+
+    socket.on('ai_analysis_complete', function(data) {
+      PW.updateEventCardWithAi(data.event_id, data);
+      if (data.impact_score >= 60) loadMajorEvents();
+    });
+
+    socket.on('ai_status', function(data) {
+      renderAiStatus(data);
+    });
+
+    function renderAiStatus(data) {
+      var section = document.getElementById('aiStatusSection');
+      var container = document.getElementById('aiStatus');
+      if (!section || !container) return;
+      section.style.display = '';
+
+      var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+      var isAvailable = data.available || data.ollamaAvailable || false;
+      var dotClass = isAvailable ? 'online' : 'offline';
+      var statusLabel = isAvailable ? t('sidebar.ollama_online') : t('sidebar.ollama_offline');
+
+      var modelName = (data.currentModel || data.model || 'N/A');
+      if (modelName.length > 22) modelName = modelName.substring(0, 22) + '\u2026';
+      var modelTitle = data.currentModel || data.model || '';
+
+      var queueDetail = (data.queueSize || 0) + '';
+      // Show per-tier breakdown if available
+      if (data.tiers) {
+        var t1 = data.tiers.t1 ? data.tiers.t1.queueSize : 0;
+        var t2 = data.tiers.t2 ? data.tiers.t2.queueSize : 0;
+        var t3 = data.tiers.t3 ? data.tiers.t3.queueSize : 0;
+        queueDetail += ' (T1:' + t1 + ' T2:' + t2 + ' T3:' + t3 + ')';
+      } else if (data.highCount != null || data.mediumCount != null) {
+        queueDetail += ' (' + (data.highCount || 0) + ' HIGH, ' + (data.mediumCount || 0) + ' MED)';
+      }
+
+      var avgTime = data.avgProcessingMs ? ((data.avgProcessingMs / 1000).toFixed(1) + 's') : 'N/A';
+
+      var tierLabel = data.currentTier ? (' [' + data.currentTier.toUpperCase() + ']') : '';
+
+      container.innerHTML =
+        '<div class="pw-ai-status-header">' +
+          '<div class="pw-ai-status-dot ' + dotClass + '"></div>' +
+          '<span style="font-size:0.78rem;font-weight:600;color:var(--pw-text-primary);">' + statusLabel + '</span>' +
+        '</div>' +
+        '<div class="pw-ai-status-item"><span class="pw-ai-status-label">' + t('sidebar.model') + '</span><span class="pw-ai-status-value" title="' + PW.escapeHtml(modelTitle) + '">' + PW.escapeHtml(modelName) + PW.escapeHtml(tierLabel) + '</span></div>' +
+        '<div class="pw-ai-status-item"><span class="pw-ai-status-label">' + t('sidebar.queue') + '</span><span class="pw-ai-status-value">' + queueDetail + '</span></div>' +
+        '<div class="pw-ai-status-item"><span class="pw-ai-status-label">' + t('sidebar.analyzed_hour') + '</span><span class="pw-ai-status-value">' + (data.processedThisHour || 0) + '/' + (data.maxPerHour || 15) + '</span></div>' +
+        '<div class="pw-ai-status-item"><span class="pw-ai-status-label">' + t('sidebar.avg_time') + '</span><span class="pw-ai-status-value">' + avgTime + '</span></div>' +
+        '<div class="pw-ai-status-item"><span class="pw-ai-status-label">' + t('sidebar.total_analyzed') + '</span><span class="pw-ai-status-value">' + (data.totalAnalyzed || 0) + '</span></div>';
+    }
+
+    async function loadAiStatus() {
+      try {
+        var data = await PW.fetchAPI('/api/ai/status');
+        renderAiStatus(data);
+      } catch (e) { /* AI not available */ }
+    }
+
+    // ─── World Summary (AI) ─────────────────────────────────────
+    async function loadWorldSummary() {
+      try {
+        var data = await PW.fetchAPI('/api/ai/world-summary');
+        var section = document.getElementById('worldSummarySection');
+        var container = document.getElementById('worldSummary');
+        var meta = document.getElementById('worldSummaryMeta');
+        if (!data || !data.text) {
+          section.style.display = 'none';
+          return;
+        }
+        section.style.display = '';
+        container.textContent = data.text;
+        if (data.generatedAt) {
+          var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+          var ago = PW.formatTimeAgo(new Date(data.generatedAt).toISOString());
+          meta.textContent = t('sidebar.generated') + ' ' + ago;
+        }
+        // Display AI tension score if available
+        if (data.score != null) {
+          var scoreSection = document.getElementById('worldScoreSection');
+          var scoreValue = document.getElementById('worldScoreValue');
+          var scoreLabel = document.getElementById('worldScoreLabel');
+          scoreSection.style.display = '';
+          scoreValue.textContent = data.score;
+          scoreLabel.textContent = data.scoreLabel || '';
+          // Color based on score
+          var color = '#10b981';
+          if (data.score >= 80) color = '#ef4444';
+          else if (data.score >= 60) color = '#f59e0b';
+          else if (data.score >= 40) color = '#eab308';
+          else if (data.score >= 20) color = '#06b6d4';
+          scoreValue.style.color = color;
+        }
+      } catch (e) {
+        // AI summary not available — keep section hidden
+      }
+    }
+
+    // ─── Impact Summary (24h) ────────────────────────────────
+    async function loadImpactSummary() {
+      try {
+        var data = await PW.fetchAPI('/api/ai/impact-summary?hours=24');
+        var avg = Math.round(data.current.avg_score || 0);
+        document.getElementById('statAvgImpact').textContent = avg + '/100';
+        var fill = document.getElementById('impactScaleFill');
+        fill.style.width = avg + '%';
+        if (avg >= 80) fill.style.background = '#ef4444';
+        else if (avg >= 60) fill.style.background = '#f59e0b';
+        else if (avg >= 40) fill.style.background = '#06b6d4';
+        else fill.style.background = '#10b981';
+      } catch (e) { /* impact summary not available */ }
+    }
+
+    // ─── Tension Indicator ────────────────────────────────────
+    async function loadTensionIndicator() {
+      try {
+        var data = await PW.fetchAPI('/api/tension');
+        var section = document.getElementById('tensionSection');
+        if (!section) return;
+        section.style.display = '';
+
+        var score = data.score;
+        var arc = document.getElementById('tensionArc');
+        var totalLength = 251;
+        var dashLength = (score / 100) * totalLength;
+        arc.setAttribute('stroke-dasharray', dashLength + ' ' + totalLength);
+        arc.setAttribute('stroke', data.color);
+
+        var valueEl = document.getElementById('tensionValue');
+        valueEl.textContent = score;
+        valueEl.setAttribute('fill', data.color);
+        document.getElementById('tensionLabel').textContent = data.level;
+
+        var comps = data.components;
+        document.getElementById('tensionComponents').innerHTML =
+          '<div class="pw-tension-comp"><span>Conflits FIRMS</span><span>' + comps.firmsScore + '%</span></div>' +
+          '<div class="pw-tension-comp"><span>Militaire</span><span>' + comps.militaryScore + '%</span></div>' +
+          '<div class="pw-tension-comp"><span>Impact \u00e9lev\u00e9</span><span>' + comps.highImpactScore + '%</span></div>' +
+          '<div class="pw-tension-comp"><span>Sentiment n\u00e9gatif</span><span>' + comps.sentimentScore + '%</span></div>' +
+          '<div class="pw-tension-comp"><span>VIX</span><span>' + comps.vixScore + '%</span></div>';
+      } catch (e) { /* tension not available */ }
+    }
+
+    // ─── Major Events ─────────────────────────────────────────
+    async function loadMajorEvents() {
+      try {
+        var result = await PW.fetchAPI('/api/events?min_score=60&limit=5');
+        var section = document.getElementById('majorEventsSection');
+        var grid = document.getElementById('majorEventsGrid');
+
+        if (!result || !result.data || result.data.length === 0) {
+          section.style.display = 'none';
+          return;
+        }
+
+        section.style.display = '';
+        grid.innerHTML = result.data.map(function(evt) {
+          var ai = evt.ai_analysis;
+          var impactBadge = ai ? PW.createImpactBadgeHTML(ai.impact_score) : '';
+          var sentimentBadge = ai ? PW.createSentimentBadgeHTML(ai.sentiment) : '';
+          var summary = ai && ai.summary_fr ? ai.summary_fr : (evt.summary || '').substring(0, 120);
+          var timeAgo = PW.formatTimeAgo(evt.published_at);
+          var titleHtml = evt.source_url
+            ? '<a href="' + evt.source_url + '" target="_blank" rel="noopener">' + PW.escapeHtml(evt.title) + '</a>'
+            : PW.escapeHtml(evt.title);
+
+          return '<div class="pw-major-event-card">' +
+            '<div class="pw-major-event-header">' + impactBadge + sentimentBadge + '<span style="margin-left:auto;font-size:0.68rem;color:var(--pw-text-muted);">' + timeAgo + '</span></div>' +
+            '<div class="pw-major-event-title">' + titleHtml + '</div>' +
+            '<div class="pw-major-event-summary">' + PW.escapeHtml(summary) + '</div>' +
+          '</div>';
+        }).join('');
+      } catch (e) { /* silently hide if no data */ }
+    }
+
+    // ─── Oracle Widget ─────────────────────────────────────────
+    async function loadOracleWidget() {
+      try {
+        var activeRes = await PW.fetchAPI('/api/oracle/active');
+        var statsRes = await PW.fetchAPI('/api/oracle/stats?period=daily&limit=1');
+        var section = document.getElementById('oracleWidgetSection');
+        var container = document.getElementById('oracleWidget');
+        if (!section || !container) return;
+
+        var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+        var preds = activeRes.data || [];
+        if (preds.length === 0 && (!statsRes.latest || statsRes.latest.avg_brier_score == null)) return;
+
+        section.style.display = '';
+        var brierHtml = '';
+        if (statsRes.latest && statsRes.latest.avg_brier_score != null) {
+          var b = statsRes.latest.avg_brier_score;
+          var cls = b < 0.15 ? 'pw-brier-good' : b < 0.30 ? 'pw-brier-ok' : 'pw-brier-bad';
+          brierHtml = '<span class="pw-oracle-widget-brier ' + cls + '">Brier: ' + b.toFixed(3) + '</span>';
+        }
+
+        var html = '<div class="pw-oracle-widget-header">';
+        html += '<span style="font-size:0.75rem;color:var(--pw-text-muted);">' + preds.length + ' ' + t('sidebar.active_predictions') + '</span>';
+        html += brierHtml;
+        html += '</div>';
+
+        var top = preds.slice().sort(function(a, b) { return b.probability - a.probability; }).slice(0, 5);
+        for (var i = 0; i < top.length; i++) {
+          var p = top[i];
+          var probPct = Math.round(p.probability * 100);
+          var probClr = probPct >= 70 ? '#10b981' : probPct >= 40 ? '#f59e0b' : '#ef4444';
+          html += '<div class="pw-oracle-widget-item">';
+          html += '<div class="pw-oracle-widget-dot pending"></div>';
+          html += '<div class="pw-oracle-widget-item-title">' + PW.escapeHtml(p.title) + '</div>';
+          html += '<div class="pw-oracle-widget-item-prob" style="color:' + probClr + ';">' + probPct + '%</div>';
+          html += '</div>';
+        }
+
+        html += '<div class="pw-oracle-widget-footer"><a href="/oracle">' + t('sidebar.view_oracle') + '</a></div>';
+        container.innerHTML = html;
+      } catch (e) { /* Oracle not available */ }
+    }
+
+    socket.on('oracle:predictions', function() { loadOracleWidget(); });
+
+    // ─── Calendar Widget (Phase 6D) ──────────────────────────────
+
+    async function loadCalendarWidget() {
+      try {
+        var res = await PW.fetchAPI('/api/calendar/upcoming?hours=96');
+        var section = document.getElementById('calendarWidgetSection');
+        var container = document.getElementById('calendarWidget');
+        if (!section || !container) return;
+
+        var t = window.PW_I18N ? window.PW_I18N.t : function(k) { return k; };
+        var events = (res.data || []).filter(function(e) { return e.importance >= 2; }).slice(0, 5);
+        if (events.length === 0) return;
+
+        section.style.display = '';
+        var html = '';
+        for (var i = 0; i < events.length; i++) {
+          var ev = events[i];
+          var stars = ev.importance >= 3 ? '\u2605\u2605\u2605' : '\u2605\u2605';
+          var dateStr = (ev.event_date || '').substring(5, 10).replace('-', '/');
+          html += '<div class="pw-oracle-widget-item">';
+          html += '<div class="pw-oracle-widget-dot" style="background:' + (ev.importance >= 3 ? '#ef4444' : '#f59e0b') + ';"></div>';
+          html += '<div class="pw-oracle-widget-item-title">' + dateStr + ' ' + PW.escapeHtml(ev.title) + '</div>';
+          html += '<div style="font-size:0.65rem;color:#f59e0b;white-space:nowrap;">' + stars + '</div>';
+          html += '</div>';
+        }
+        html += '<div class="pw-oracle-widget-footer"><a href="/oracle">' + t('sidebar.view_calendar') + '</a></div>';
+        container.innerHTML = html;
+      } catch (e) { /* Calendar not available */ }
+    }
+
+    socket.on('calendar:updated', function() { loadCalendarWidget(); });
+
+    // ─── Start ──────────────────────────────────────────────────
+    init();
+  </script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    // ─── FIRMS Map ────────────────────────────────────────────────
+    var firmsMap = null;
+    var firmsAllMarkers = [];
+    var firmsConflictMarkers = [];
+    var firmsHeatMarkers = [];
+    var currentMapLayer = 'all';
+
+    async function loadFirmsMap() {
+      try {
+        var data = await PW.fetchAPI('/api/firms/events?hours=24');
+        if (!data || !data.data || data.data.length === 0) return;
+
+        document.getElementById('firmsMapSection').style.display = '';
+
+        if (!firmsMap) {
+          firmsMap = L.map('firmsMap', {
+            center: [25, 10],
+            zoom: 2.5,
+            minZoom: 2,
+            maxZoom: 10,
+            zoomControl: true,
+            attributionControl: false
+          });
+          L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            subdomains: 'abcd',
+            maxZoom: 19
+          }).addTo(firmsMap);
+        }
+
+        // Clear previous markers
+        firmsAllMarkers.forEach(function(m) { firmsMap.removeLayer(m); });
+        firmsAllMarkers = [];
+        firmsConflictMarkers = [];
+        firmsHeatMarkers = [];
+
+        data.data.forEach(function(evt) {
+          var isConflict = evt.isConflict;
+          var color = isConflict ? '#ef4444' : '#f59e0b';
+          var radius = isConflict ? 8 : 5;
+
+          var marker = L.circleMarker([evt.lat, evt.lon], {
+            radius: radius,
+            fillColor: color,
+            color: color,
+            weight: 1,
+            opacity: 0.8,
+            fillOpacity: 0.6
+          });
+
+          var popupContent = '<div style="font-size:0.8rem;max-width:250px;">' +
+            '<strong>' + PW.escapeHtml(evt.title || '') + '</strong>' +
+            '<div style="margin-top:4px;color:#94a3b8;font-size:0.7rem;">' + PW.formatTimeAgo(evt.published_at) + '</div>' +
+          '</div>';
+          marker.bindPopup(popupContent);
+          marker.addTo(firmsMap);
+          firmsAllMarkers.push(marker);
+
+          if (isConflict) firmsConflictMarkers.push(marker);
+          else firmsHeatMarkers.push(marker);
+        });
+      } catch (e) {
+        console.error('Failed to load FIRMS map:', e);
+      }
+    }
+
+    function toggleMapLayer(type) {
+      currentMapLayer = type;
+      // Update toggle buttons
+      document.querySelectorAll('.pw-map-toggle').forEach(function(btn) {
+        btn.classList.toggle('active', btn.getAttribute('data-layer') === type);
+      });
+      // Show/hide markers
+      firmsAllMarkers.forEach(function(m) {
+        if (type === 'all') {
+          if (!firmsMap.hasLayer(m)) m.addTo(firmsMap);
+        } else if (type === 'conflict') {
+          if (firmsConflictMarkers.indexOf(m) >= 0) {
+            if (!firmsMap.hasLayer(m)) m.addTo(firmsMap);
+          } else {
+            firmsMap.removeLayer(m);
+          }
+        } else if (type === 'heat') {
+          if (firmsHeatMarkers.indexOf(m) >= 0) {
+            if (!firmsMap.hasLayer(m)) m.addTo(firmsMap);
+          } else {
+            firmsMap.removeLayer(m);
+          }
+        }
+      });
+    }
+
+    // Load FIRMS map on page load
+    loadFirmsMap();
+    setInterval(loadFirmsMap, 30 * 60 * 1000);
+  </script>
+</body>
+</html>

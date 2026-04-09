@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>R&eacute;sum&eacute;s Horaires - Pulse World</title>
+  <link rel="stylesheet" href="/css/pulseworld.css">
+</head>
+<body>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/navigation.js"></script>
+
+  <div class="pw-container">
+    <!-- Header -->
+    <div class="pw-glass pw-header">
+      <div>
+        <div class="pw-header-title">R&Eacute;SUM&Eacute;S <span>HORAIRES</span></div>
+        <div style="font-size:0.75rem;color:var(--pw-text-muted);margin-top:2px;">
+          L'actualit&eacute; mondiale, heure par heure, r&eacute;sum&eacute;e par IA
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;">
+        <select class="pw-filter-select" id="filterRange" onchange="loadSummaries()">
+          <option value="24">Derni&egrave;res 24h</option>
+          <option value="48">Derni&egrave;res 48h</option>
+          <option value="72">Derni&egrave;res 72h</option>
+        </select>
+        <div id="aiStatusDot" style="display:none;" title="Ollama status">
+          <div class="pw-ai-status-dot offline" id="summaryAiDot"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stats Bar -->
+    <div class="pw-glass pw-stats-bar">
+      <div class="pw-stat-item">
+        <div class="pw-stat-value" id="statSummaryCount">-</div>
+        <div class="pw-stat-label">R&eacute;sum&eacute;s</div>
+      </div>
+      <div class="pw-stat-item">
+        <div class="pw-stat-value" id="statTotalEvents">-</div>
+        <div class="pw-stat-label">&Eacute;v&eacute;nements analys&eacute;s</div>
+      </div>
+      <div class="pw-stat-item">
+        <div class="pw-stat-value" id="statAvgImpact">-</div>
+        <div class="pw-stat-label">Impact moyen</div>
+      </div>
+      <div class="pw-stat-item">
+        <div class="pw-stat-value" id="statLastGenerated">-</div>
+        <div class="pw-stat-label">Dernier r&eacute;sum&eacute;</div>
+      </div>
+    </div>
+
+    <!-- Timeline -->
+    <div class="pw-summary-timeline" id="summaryTimeline">
+      <div class="pw-loading"><div class="pw-spinner"></div> Chargement des r&eacute;sum&eacute;s...</div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/ui.js"></script>
+  <script>
+    var socket = io();
+    var summariesData = [];
+
+    // ─── Init ───────────────────────────────────────────────────
+    async function init() {
+      await loadSummaries();
+
+      // Real-time: new summary generated
+      socket.on('hourly_summary_new', function(summary) {
+        summary.top_event_ids = typeof summary.top_event_ids === 'string'
+          ? JSON.parse(summary.top_event_ids) : (summary.top_event_ids || []);
+        // Prepend new summary
+        summariesData.unshift(summary);
+        renderTimeline();
+        // New summary indicator (no toast)
+      });
+
+      // AI status indicator
+      socket.on('ai_status', function(data) {
+        var dot = document.getElementById('summaryAiDot');
+        var container = document.getElementById('aiStatusDot');
+        if (dot && container) {
+          container.style.display = '';
+          dot.className = 'pw-ai-status-dot ' + (data.available ? 'online' : 'offline');
+          container.title = data.available ? 'Ollama en ligne' : 'Ollama hors ligne';
+        }
+      });
+    }
+
+    // ─── Load Summaries ─────────────────────────────────────────
+    async function loadSummaries() {
+      var limit = parseInt(document.getElementById('filterRange').value) || 24;
+      var timeline = document.getElementById('summaryTimeline');
+
+      try {
+        var result = await PW.fetchAPI('/api/ai/hourly-summaries?limit=' + limit);
+        summariesData = result.data || [];
+        renderTimeline();
+      } catch (e) {
+        console.error('Failed to load summaries:', e);
+        timeline.innerHTML =
+          '<div class="pw-feed-empty" style="text-align:center;padding:40px;">' +
+            '<div style="font-size:2rem;margin-bottom:12px;">\u26A0\uFE0F</div>' +
+            '<div>Impossible de charger les r\u00e9sum\u00e9s.</div>' +
+            '<div style="font-size:0.75rem;color:var(--pw-text-muted);margin-top:8px;">' +
+              'V\u00e9rifiez que le module IA est actif.' +
+            '</div>' +
+          '</div>';
+      }
+    }
+
+    // ─── Render Timeline ────────────────────────────────────────
+    function renderTimeline() {
+      var timeline = document.getElementById('summaryTimeline');
+
+      if (summariesData.length === 0) {
+        timeline.innerHTML =
+          '<div class="pw-feed-empty" style="text-align:center;padding:40px;">' +
+            '<div style="font-size:2rem;margin-bottom:12px;">\u{1F4DD}</div>' +
+            '<div>Aucun r\u00e9sum\u00e9 horaire disponible.</div>' +
+            '<div style="font-size:0.75rem;color:var(--pw-text-muted);margin-top:8px;">' +
+              'Les r\u00e9sum\u00e9s sont g\u00e9n\u00e9r\u00e9s automatiquement chaque heure lorsque Ollama est actif.' +
+            '</div>' +
+          '</div>';
+        updateStats();
+        return;
+      }
+
+      // Group by date
+      var grouped = {};
+      for (var i = 0; i < summariesData.length; i++) {
+        var s = summariesData[i];
+        var dateKey = s.hour_key.substring(0, 10);
+        if (!grouped[dateKey]) grouped[dateKey] = [];
+        grouped[dateKey].push(s);
+      }
+
+      var html = '';
+      var dateKeys = Object.keys(grouped).sort().reverse();
+
+      for (var d = 0; d < dateKeys.length; d++) {
+        var dateStr = dateKeys[d];
+        var dateObj = new Date(dateStr + 'T12:00:00Z');
+        var dateLabel = dateObj.toLocaleDateString('fr-FR', {
+          weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+        });
+
+        html += '<div class="pw-summary-date-header">' +
+          '<div class="pw-summary-date-line"></div>' +
+          '<span class="pw-summary-date-label">' + dateLabel + '</span>' +
+          '<div class="pw-summary-date-line"></div>' +
+        '</div>';
+
+        var items = grouped[dateStr];
+        for (var j = 0; j < items.length; j++) {
+          html += renderSummaryCard(items[j]);
+        }
+      }
+
+      timeline.innerHTML = html;
+      updateStats();
+    }
+
+    // ─── Render Summary Card ────────────────────────────────────
+    function renderSummaryCard(summary) {
+      var hourNum = summary.hour_key.substring(11, 13);
+      var hourLabel = hourNum + ':00 \u2013 ' + hourNum + ':59';
+      var timeAgo = PW.formatTimeAgo(summary.generated_at);
+
+      // Impact color
+      var avgScore = Math.round(summary.avg_impact_score || 0);
+      var impactColor = getImpactColor(avgScore);
+
+      // Format summary text
+      var summaryHtml = formatSummaryText(summary.summary_text);
+
+      return '<div class="pw-summary-card">' +
+        '<div class="pw-summary-card-timeline">' +
+          '<div class="pw-summary-hour-dot" style="border-color:' + impactColor + ';"></div>' +
+          '<div class="pw-summary-hour-line"></div>' +
+        '</div>' +
+        '<div class="pw-summary-card-content pw-glass">' +
+          '<div class="pw-summary-card-header">' +
+            '<div class="pw-summary-hour-label">' +
+              '\u{1F552} ' + hourLabel + ' <span style="font-weight:400;font-size:0.72rem;color:var(--pw-text-muted);">UTC</span>' +
+            '</div>' +
+            '<div class="pw-summary-card-meta">' +
+              '<span class="pw-badge" style="background:' + impactColor + '22;color:' + impactColor +
+                ';border:1px solid ' + impactColor + '44;font-size:0.68rem;">' +
+                '\u{1F4CA} ' + avgScore + '/100</span>' +
+              '<span style="font-size:0.7rem;color:var(--pw-text-muted);">' +
+                summary.events_count + ' \u00e9vts</span>' +
+              '<span style="font-size:0.68rem;color:var(--pw-text-muted);">' +
+                timeAgo + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="pw-summary-card-body">' + summaryHtml + '</div>' +
+        '</div>' +
+      '</div>';
+    }
+
+    // ─── Format bullet point text ───────────────────────────────
+    function formatSummaryText(text) {
+      if (!text) return '';
+      var lines = text.split('\n').filter(function(l) { return l.trim().length > 0; });
+      var html = '<div class="pw-summary-bullets">';
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        // Remove leading bullet chars (•, -, *, etc.) but keep emojis
+        line = line.replace(/^[\u2022\u2023\u25E6\u2043\-\*]\s*/, '');
+        html += '<div class="pw-summary-bullet">' + PW.escapeHtml(line) + '</div>';
+      }
+      html += '</div>';
+      return html;
+    }
+
+    // ─── Impact color helper ────────────────────────────────────
+    function getImpactColor(score) {
+      if (score >= 70) return '#ef4444';
+      if (score >= 50) return '#f59e0b';
+      if (score >= 30) return '#06b6d4';
+      return '#8b5cf6';
+    }
+
+    // ─── Update Stats Bar ───────────────────────────────────────
+    function updateStats() {
+      document.getElementById('statSummaryCount').textContent = summariesData.length;
+
+      var totalEvents = 0;
+      var totalScore = 0;
+      var scoreCount = 0;
+      for (var i = 0; i < summariesData.length; i++) {
+        totalEvents += summariesData[i].events_count || 0;
+        if (summariesData[i].avg_impact_score > 0) {
+          totalScore += summariesData[i].avg_impact_score;
+          scoreCount++;
+        }
+      }
+
+      document.getElementById('statTotalEvents').textContent = totalEvents;
+      document.getElementById('statAvgImpact').textContent =
+        scoreCount > 0 ? (totalScore / scoreCount).toFixed(0) + '/100' : '-';
+
+      if (summariesData.length > 0) {
+        document.getElementById('statLastGenerated').textContent =
+          PW.formatTimeAgo(summariesData[0].generated_at);
+      }
+    }
+
+    // ─── Start ──────────────────────────────────────────────────
+    init();
+  </script>
+</body>
+</html>

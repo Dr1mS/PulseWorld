@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>March&eacute;s - Pulse World</title>
+  <link rel="stylesheet" href="/css/pulseworld.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/navigation.js"></script>
+
+  <div class="pw-container">
+
+    <!-- Header -->
+    <div class="pw-glass pw-header">
+      <h1 class="pw-header-title">March&eacute;s</h1>
+      <span style="font-size:0.8rem;color:var(--pw-text-muted);" id="marketStatus">Chargement...</span>
+    </div>
+
+    <!-- Comment lire ce dashboard -->
+    <div class="pw-learn-intro" id="learnIntro">
+      <div class="pw-learn-intro-header" onclick="toggleLearnIntro()">
+        <div class="pw-learn-intro-title">
+          <span>&#x1F4D6;</span> Comment lire ce dashboard ?
+        </div>
+        <span class="pw-learn-intro-toggle" id="learnToggleIcon">&#9660;</span>
+      </div>
+      <div class="pw-learn-intro-body" id="learnIntroBody">
+        <dl>
+          <dt>&#x1F7E2; Vert / &#x1F534; Rouge</dt>
+          <dd>Vert = le prix monte (les investisseurs sont optimistes). Rouge = le prix baisse (inqui&#233;tude).</dd>
+          <dt>Anomalies</dt>
+          <dd>Mouvements de prix inhabituellement forts d&#233;tect&#233;s automatiquement. &#x1F534; Rouge = s&#233;v&#232;re (&gt;3%), &#x1F7E0; Orange = mod&#233;r&#233; (1.5-3%), &#x1F7E1; Jaune = l&#233;ger (&lt;1.5%).</dd>
+          <dt>Corr&#233;lations</dt>
+          <dd>Liens temporels d&#233;tect&#233;s entre un &#233;v&#233;nement d'actualit&#233; et un mouvement de march&#233;. Ce sont des estimations, pas des preuves de causalit&#233;.</dd>
+          <dt>Crypto Fear &amp; Greed Index</dt>
+          <dd>Score de 0 &#224; 100 mesurant le sentiment des investisseurs crypto (via Alternative.me). 0 = peur extr&#234;me, 100 = cupidit&#233; extr&#234;me. Bas&#233; sur la volatilit&#233; du Bitcoin, le volume, les r&#233;seaux sociaux et les tendances. Ce n'est PAS l'indice CNN (march&#233; traditionnel).</dd>
+        </dl>
+        <p style="margin-top:8px;font-size:0.72rem;color:var(--pw-text-muted);">Survolez l'ic&#244;ne <span class="pw-info-icon" style="display:inline-flex;cursor:default;">i</span> &#224; c&#244;t&#233; de chaque indicateur pour en savoir plus.</p>
+      </div>
+    </div>
+
+    <!-- 4 Key Indicators -->
+    <div class="pw-market-indicators" id="indicators">
+      <div class="pw-market-indicator" id="indSP">
+        <div class="pw-market-indicator-label">S&amp;P 500 <span class="pw-info-icon" data-pw-tip-key="sp500" data-pw-tip-title="S&amp;P 500" onclick="PW.handleInfoClick(event)">i</span></div>
+        <div class="pw-market-indicator-value" id="indSPValue">--</div>
+        <div class="pw-market-indicator-change flat" id="indSPChange">--</div>
+      </div>
+      <div class="pw-market-indicator" id="indNQ">
+        <div class="pw-market-indicator-label">NASDAQ <span class="pw-info-icon" data-pw-tip-key="nasdaq" data-pw-tip-title="NASDAQ" onclick="PW.handleInfoClick(event)">i</span></div>
+        <div class="pw-market-indicator-value" id="indNQValue">--</div>
+        <div class="pw-market-indicator-change flat" id="indNQChange">--</div>
+      </div>
+      <div class="pw-market-indicator" id="indBTC">
+        <div class="pw-market-indicator-label">Bitcoin <span class="pw-info-icon" data-pw-tip-key="bitcoin" data-pw-tip-title="Bitcoin" onclick="PW.handleInfoClick(event)">i</span></div>
+        <div class="pw-market-indicator-value" id="indBTCValue">--</div>
+        <div class="pw-market-indicator-change flat" id="indBTCChange">--</div>
+      </div>
+      <div class="pw-market-indicator" id="indFG">
+        <div class="pw-market-indicator-label">Peur &amp; Cupidité Crypto <span class="pw-info-icon" data-pw-tip-key="feargreed" data-pw-tip-title="Peur &amp; Cupidité Crypto" onclick="PW.handleInfoClick(event)">i</span></div>
+        <div class="pw-fg-value neutral" id="indFGValue">--</div>
+        <div class="pw-fg-label" id="indFGLabel">--</div>
+        <div class="pw-fg-gauge" id="fgGauge">
+          <div class="pw-fg-gauge-needle" id="fgNeedle" style="left:50%;"></div>
+        </div>
+      </div>
+      <div class="pw-market-indicator" id="indMarketFG">
+        <div class="pw-market-indicator-label">Peur &amp; Cupidité Marchés <span class="pw-info-icon" data-pw-tip-key="vix" data-pw-tip-title="VIX → Peur &amp; Cupidité" onclick="PW.handleInfoClick(event)">i</span></div>
+        <div class="pw-fg-value neutral" id="indMarketFGValue">--</div>
+        <div class="pw-fg-label" id="indMarketFGLabel">--</div>
+        <div class="pw-fg-gauge" id="marketFgGauge">
+          <div class="pw-fg-gauge-needle" id="marketFgNeedle" style="left:50%;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scrolling Ticker Bar -->
+    <div class="pw-glass pw-ticker-bar" id="tickerBarContainer" style="display:none;">
+      <div class="pw-ticker-scroll" id="tickerScroll"></div>
+    </div>
+
+    <!-- Main Layout: Chart + Side Panels -->
+    <div class="pw-market-layout">
+      <!-- Chart -->
+      <div class="pw-market-chart-container">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div class="pw-chart-tabs" id="chartTabs"></div>
+          <div class="pw-timeframe-tabs" id="timeframeTabs">
+            <button class="pw-timeframe-tab active" data-hours="24">24h</button>
+            <button class="pw-timeframe-tab" data-hours="168">1w</button>
+            <button class="pw-timeframe-tab" data-hours="720">1m</button>
+            <button class="pw-timeframe-tab" data-hours="2160">3m</button>
+          </div>
+        </div>
+        <canvas id="marketChart"></canvas>
+      </div>
+
+      <!-- Right Sidebar -->
+      <div class="pw-market-sidebar">
+        <!-- Anomalies -->
+        <div class="pw-sidebar-panel">
+          <div class="pw-sidebar-title">Anomalies (24h) <span class="pw-info-icon" data-pw-tip-key="anomalies" data-pw-tip-title="Anomalies de march&#233;" onclick="PW.handleInfoClick(event)">i</span></div>
+          <div id="anomaliesPanel">
+            <div class="pw-market-empty">Aucune anomalie d&eacute;tect&eacute;e</div>
+          </div>
+        </div>
+
+        <!-- Correlations -->
+        <div class="pw-sidebar-panel">
+          <div class="pw-sidebar-title">Corr&eacute;lations &Eacute;v&eacute;nement-March&eacute;</div>
+          <div id="correlationsPanel">
+            <div class="pw-market-empty">Aucune corr&eacute;lation trouv&eacute;e</div>
+          </div>
+        </div>
+
+        <!-- Oracle Market Predictions -->
+        <div class="pw-sidebar-panel" id="oracleMarketPanel" style="display:none;">
+          <div class="pw-sidebar-title">&#x1F52E; Pr&eacute;dictions March&eacute;</div>
+          <div id="oracleMarketWidget"></div>
+        </div>
+
+        <!-- FRED Macro Data (Phase 8C) -->
+        <div class="pw-sidebar-panel" id="macroPanel">
+          <div class="pw-sidebar-title">&#x1F4CA; Macro (FRED)</div>
+          <div id="macroWidget">
+            <div class="pw-market-empty">Chargement macro...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sectors Grid -->
+    <div style="margin-top:4px;">
+      <div style="font-size:0.85rem;font-weight:700;color:var(--pw-text-primary);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;">Secteurs</div>
+      <div class="pw-market-sectors" id="sectorsGrid"></div>
+    </div>
+
+    <!-- Disclaimer -->
+    <div class="pw-disclaimer">
+      &#9888;&#65039; Les donn&#233;es financi&#232;res sont fournies &#224; titre informatif uniquement et ne constituent pas des conseils en investissement.
+      Les corr&#233;lations d&#233;tect&#233;es sont des liens statistiques temporels et ne prouvent pas de causalit&#233;.
+      Sources : Yahoo Finance, CoinGecko, Alternative.me Crypto Fear &amp; Greed. D&#233;lai possible de 5 &#224; 15 minutes.
+    </div>
+
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/ui.js"></script>
+  <script src="/js/markets.js"></script>
+</body>
+</html>

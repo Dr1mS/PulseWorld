@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Oracle - Pulse World</title>
+  <link rel="stylesheet" href="/css/pulseworld.css">
+</head>
+<body>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/navigation.js"></script>
+
+  <div class="pw-container">
+    <!-- Header -->
+    <div class="pw-glass pw-header">
+      <div>
+        <div class="pw-header-title">&#x1F52E; ORACLE <span>ENGINE</span></div>
+        <div style="font-size:0.75rem;color:var(--pw-text-muted);margin-top:2px;" data-i18n="oracle.subtitle">
+          Moteur de pr&eacute;diction g&eacute;opolitique &amp; march&eacute;s
+        </div>
+      </div>
+      <div class="pw-oracle-header-badges" style="display:flex;align-items:center;gap:8px;">
+        <span class="pw-pred-badge pw-pred-status-pending" id="headerPending">Pending: -</span>
+        <span class="pw-info-icon" data-pw-tip-title="Pending" data-pw-tip-key="oracle_pending" onclick="PW.handleInfoClick(event)">?</span>
+        <span class="pw-brier-value" id="headerBrier" style="background:rgba(255,255,255,0.04);border-radius:6px;">Brier: -</span>
+        <span class="pw-info-icon" data-pw-tip-title="Brier" data-pw-tip-key="brier_score" onclick="PW.handleInfoClick(event)">?</span>
+        <span id="headerSimPnl" style="background:rgba(255,255,255,0.04);border-radius:6px;padding:2px 8px;font-size:0.72rem;font-weight:600;">P&amp;L: -</span>
+        <span id="headerSimWin" style="background:rgba(255,255,255,0.04);border-radius:6px;padding:2px 8px;font-size:0.72rem;font-weight:600;">Win: -</span>
+      </div>
+    </div>
+
+    <!-- Tabs Navigation (grouped: main | advanced) -->
+    <div class="pw-oracle-tabs">
+      <button class="pw-oracle-tab active" data-tab="tree">&#x1F333; <span data-i18n="oracle.tab.tree">Vue Arbre</span></button>
+      <button class="pw-oracle-tab" data-tab="timeline">&#x23F3; <span data-i18n="oracle.tab.timeline">Timeline</span></button>
+      <button class="pw-oracle-tab" data-tab="signals">&#x1F4E1; <span data-i18n="oracle.tab.signals">Signaux</span></button>
+      <button class="pw-oracle-tab" data-tab="calendar">&#x1F4C5; <span data-i18n="oracle.tab.calendar">Calendrier</span></button>
+      <span class="pw-tab-divider"></span>
+      <button class="pw-oracle-tab" data-tab="calibration">&#x1F4CA; <span data-i18n="oracle.tab.calibration">Calibration</span></button>
+      <button class="pw-oracle-tab" data-tab="rapports">&#x1F4CA; <span data-i18n="oracle.tab.reports">Rapports</span></button>
+      <button class="pw-oracle-tab" data-tab="polymarket">&#x1F4B0; <span data-i18n="oracle.tab.polymarket">Simulator</span></button>
+      <button class="pw-oracle-tab" data-tab="trends">&#x1F50D; <span data-i18n="oracle.tab.trends">Tendances</span></button>
+      <button class="pw-oracle-tab" data-tab="newpred"><span data-i18n="oracle.tab.new">+ Nouvelle</span></button>
+    </div>
+
+    <!-- Tab 1: Tree View -->
+    <div class="pw-oracle-tab-content active" id="tab-tree">
+      <div class="pw-glass pw-tree-filters">
+        <select class="pw-filter-select" id="treeFilterStatus" onchange="applyTreeFilters()">
+          <option value="">Tous statuts</option>
+          <option value="pending" selected>En cours</option>
+          <option value="confirmed">Confirm&eacute;es</option>
+          <option value="infirmed">Infirm&eacute;es</option>
+          <option value="expired">Expir&eacute;es</option>
+        </select>
+        <select class="pw-filter-select" id="treeFilterType" onchange="applyTreeFilters()">
+          <option value="">Tous types</option>
+          <option value="market">March&eacute;</option>
+          <option value="geopolitical">G&eacute;opolitique</option>
+          <option value="tech">Tech</option>
+          <option value="social">Social</option>
+          <option value="entity_action">Action entit&eacute;</option>
+        </select>
+        <select class="pw-filter-select" id="treeSort" onchange="applyTreeFilters()">
+          <option value="created">Date cr&eacute;ation</option>
+          <option value="probability">Probabilit&eacute;</option>
+          <option value="expiration">Expiration</option>
+        </select>
+      </div>
+      <div id="treeContainer">
+        <div class="pw-loading"><div class="pw-spinner"></div> Chargement...</div>
+      </div>
+    </div>
+
+    <!-- Tab 2: Timeline -->
+    <div class="pw-oracle-tab-content" id="tab-timeline">
+      <div class="pw-timeline-controls">
+        <button class="pw-timeline-zoom-btn" data-zoom="7">1 sem</button>
+        <button class="pw-timeline-zoom-btn active" data-zoom="30">1 mois</button>
+        <button class="pw-timeline-zoom-btn" data-zoom="90">3 mois</button>
+        <button class="pw-timeline-zoom-btn" data-zoom="365">12 mois</button>
+      </div>
+      <div class="pw-timeline-canvas-wrap">
+        <canvas id="timelineCanvas" height="320"></canvas>
+        <div class="pw-timeline-tooltip" id="timelineTooltip" style="display:none;"></div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Calibration & Performance -->
+    <div class="pw-oracle-tab-content" id="tab-calibration">
+      <div class="pw-summary-cards" id="summaryCards"></div>
+      <div class="pw-glass pw-brier-hero" id="brierHero">
+        <div class="pw-loading"><div class="pw-spinner"></div></div>
+      </div>
+      <div class="pw-glass" style="padding:16px;margin-bottom:10px;">
+        <h4 style="font-size:0.82rem;color:var(--pw-text-secondary);margin-bottom:12px;">
+          <span data-i18n="oracle.calibration.chart_title">Calibration (pr&eacute;dite vs. r&eacute;elle)</span>
+          <span class="pw-info-icon" data-pw-tip-title="Calibration" data-pw-tip-key="calibration_chart" onclick="PW.handleInfoClick(event)">?</span>
+        </h4>
+        <div class="pw-calibration-wrap">
+          <canvas id="calibrationCanvas" width="600" height="350"></canvas>
+        </div>
+      </div>
+      <div class="pw-perf-grid" style="margin-bottom:10px;">
+        <div class="pw-glass" style="padding:14px;">
+          <h4 style="font-size:0.8rem;margin-bottom:8px;color:var(--pw-text-muted);" data-i18n="oracle.calibration.by_type">Par type</h4>
+          <div id="perfByType"><div class="pw-empty" style="font-size:0.75rem;" data-i18n="oracle.calibration.no_data_detailed">Les statistiques appara&icirc;tront apr&egrave;s la r&eacute;solution d'au moins 5 pr&eacute;dictions</div></div>
+        </div>
+        <div class="pw-glass" style="padding:14px;">
+          <h4 style="font-size:0.8rem;margin-bottom:8px;color:var(--pw-text-muted);">
+            <span data-i18n="oracle.calibration.by_depth">Par profondeur</span>
+            <span class="pw-info-icon" data-pw-tip-title="Profondeur" data-pw-tip-key="oracle_depth" onclick="PW.handleInfoClick(event)">?</span>
+          </h4>
+          <div id="perfByDepth"><div class="pw-empty" style="font-size:0.75rem;" data-i18n="oracle.calibration.no_data_detailed">Les statistiques appara&icirc;tront apr&egrave;s la r&eacute;solution d'au moins 5 pr&eacute;dictions</div></div>
+        </div>
+      </div>
+      <div class="pw-glass" style="padding:14px;">
+        <h4 style="font-size:0.82rem;color:var(--pw-text-secondary);margin-bottom:8px;">Tendance Brier (30j)</h4>
+        <div class="pw-sparkline-wrap">
+          <canvas id="sparklineCanvas" height="80"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Signals -->
+    <div class="pw-oracle-tab-content" id="tab-signals">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+        <div class="pw-signals-badges" id="signalBadges"></div>
+        <span class="pw-info-icon" data-pw-tip-title="Signaux" data-pw-tip-key="signal_type" onclick="PW.handleInfoClick(event)">?</span>
+        <div class="pw-signal-live" id="signalLive"><div class="pw-signal-live-dot"></div> LIVE</div>
+      </div>
+      <div class="pw-signals-filters">
+        <label class="pw-signal-filter-check"><input type="checkbox" value="media_escalation" checked onchange="applySignalFilters()"> &#x1F4F0; M&eacute;dia</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="sentiment_shift" checked onchange="applySignalFilters()"> &#x1F4C9; Sentiment</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="wiki_spike" checked onchange="applySignalFilters()"> &#x1F4DA; Wiki</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="recurring_correlation" checked onchange="applySignalFilters()"> &#x1F504; Corr&eacute;lation</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="extreme_fear_greed" checked onchange="applySignalFilters()"> &#x1F6A8; Peur/Avidit&eacute;</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="multi_source_convergence" checked onchange="applySignalFilters()"> &#x1F310; Convergence</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="upcoming_scheduled_event" checked onchange="applySignalFilters()"> &#x1F4C5; Calendrier</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="polymarket_divergence" checked onchange="applySignalFilters()"> &#x1F3AF; Polymarket</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="search_spike" checked onchange="applySignalFilters()"> &#x1F50D; Trends</label>
+        <label class="pw-signal-filter-check"><input type="checkbox" value="macro_alert" checked onchange="applySignalFilters()"> &#x1F4CA; Macro</label>
+        <select class="pw-filter-select" id="signalConsumedFilter" onchange="applySignalFilters()" style="font-size:0.75rem;">
+          <option value="">Tous</option>
+          <option value="false">Non consomm&eacute;s</option>
+          <option value="true">Consomm&eacute;s</option>
+        </select>
+        <select class="pw-filter-select" id="signalTimeFilter" onchange="applySignalFilters()" style="font-size:0.75rem;">
+          <option value="100">Tous</option>
+          <option value="20" selected>20 derniers</option>
+          <option value="50">50 derniers</option>
+        </select>
+      </div>
+      <div id="signalsFullList">
+        <div class="pw-loading"><div class="pw-spinner"></div></div>
+      </div>
+    </div>
+
+    <!-- Tab 5: New Prediction -->
+    <div class="pw-oracle-tab-content" id="tab-newpred">
+      <div class="pw-glass pw-oracle-form" id="predForm">
+        <h3 style="margin-bottom:12px;font-size:0.9rem;color:var(--pw-accent);">Nouvelle pr&eacute;diction manuelle</h3>
+        <div class="pw-form-grid">
+          <div class="pw-form-group pw-form-full">
+            <label>Titre *</label>
+            <input type="text" id="fTitle" class="pw-input" placeholder="Pr&eacute;diction v&eacute;rifiable et sp&eacute;cifique..." maxlength="500">
+          </div>
+          <div class="pw-form-group pw-form-full">
+            <label>Description</label>
+            <textarea id="fDesc" class="pw-input" rows="3" placeholder="Raisonnement et contexte..." maxlength="2000"></textarea>
+          </div>
+          <div class="pw-form-group">
+            <label>Type *</label>
+            <select id="fType" class="pw-input">
+              <option value="market">March&eacute;</option>
+              <option value="geopolitical">G&eacute;opolitique</option>
+              <option value="tech">Tech</option>
+              <option value="social">Social</option>
+              <option value="entity_action">Action entit&eacute;</option>
+            </select>
+          </div>
+          <div class="pw-form-group">
+            <label>Probabilit&eacute;: <span id="fProbVal">50</span>%</label>
+            <input type="range" id="fProb" min="5" max="95" value="50" step="5" class="pw-range" oninput="document.getElementById('fProbVal').textContent=this.value">
+          </div>
+          <div class="pw-form-group">
+            <label>Profondeur</label>
+            <select id="fDepth" class="pw-input" onchange="updateWindowEnd()">
+              <option value="0">0 — Court terme (24-48h)</option>
+              <option value="1">1 — Moyen terme (1-2 sem.)</option>
+              <option value="2">2 — Long terme (1-3 mois)</option>
+              <option value="3">3 — Tr&egrave;s long (3-12 mois)</option>
+            </select>
+          </div>
+          <div class="pw-form-group">
+            <label>Confiance</label>
+            <select id="fConfidence" class="pw-input">
+              <option value="speculative">Sp&eacute;culative</option>
+              <option value="low">Faible</option>
+              <option value="medium" selected>Moyenne</option>
+              <option value="high">Haute</option>
+              <option value="very_high">Tr&egrave;s haute</option>
+            </select>
+          </div>
+          <div class="pw-form-group">
+            <label>Date d&eacute;but</label>
+            <input type="date" id="fStart" class="pw-input">
+          </div>
+          <div class="pw-form-group">
+            <label>Date fin</label>
+            <input type="date" id="fEnd" class="pw-input">
+          </div>
+          <div class="pw-form-group">
+            <label>Entit&eacute;s li&eacute;es</label>
+            <input type="text" id="fEntities" class="pw-input" placeholder="Tapez pour chercher...">
+            <div class="pw-entity-suggestions" id="entitySuggestions"></div>
+            <div class="pw-tags" id="entityTags"></div>
+          </div>
+          <div class="pw-form-group">
+            <label>Tickers li&eacute;s</label>
+            <input type="text" id="fTickers" class="pw-input" placeholder="Ex: AAPL, ^GSPC (Entr&eacute;e pour ajouter)">
+            <div class="pw-tags" id="tickerTags"></div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <button class="pw-btn pw-btn-accent" onclick="submitPrediction()">Cr&eacute;er la pr&eacute;diction</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 6: Calendar -->
+    <div class="pw-oracle-tab-content" id="tab-calendar">
+      <div class="pw-glass pw-calendar-controls">
+        <div style="display:flex;gap:4px;">
+          <button class="pw-calendar-range-btn active" data-range="48">48h</button>
+          <button class="pw-calendar-range-btn" data-range="168">7 jours</button>
+          <button class="pw-calendar-range-btn" data-range="336">14 jours</button>
+        </div>
+        <select class="pw-filter-select" id="calendarTypeFilter" style="font-size:0.75rem;">
+          <option value="">Tous types</option>
+          <option value="earnings">R&eacute;sultats</option>
+          <option value="economic">Macro</option>
+          <option value="dividend">Dividendes</option>
+        </select>
+      </div>
+      <div id="calendarContainer">
+        <div class="pw-loading"><div class="pw-spinner"></div> Chargement...</div>
+      </div>
+    </div>
+
+    <!-- Tab 7: Rapports (Phase 7) -->
+    <div class="pw-oracle-tab-content" id="tab-rapports">
+      <div class="pw-glass" style="padding:14px;margin-bottom:10px;">
+        <h4 style="font-size:0.82rem;color:var(--pw-text-secondary);margin-bottom:10px;" data-i18n="oracle.reports.error_dashboard">
+          &#x26A0;&#xFE0F; Tableau de bord des erreurs
+        </h4>
+        <div id="errorDistribution" class="pw-perf-grid">
+          <div class="pw-empty" style="font-size:0.75rem;color:var(--pw-text-muted);" data-i18n="oracle.reports.no_errors">Aucune erreur enregistr&eacute;e &mdash; l'Oracle fonctionne normalement</div>
+        </div>
+      </div>
+      <div class="pw-perf-grid" style="margin-bottom:10px;">
+        <div class="pw-glass" style="padding:14px;">
+          <h4 style="font-size:0.8rem;margin-bottom:8px;color:var(--pw-text-muted);" data-i18n="oracle.reports.lessons">Le&ccedil;ons extraites</h4>
+          <div id="errorLessons"><div class="pw-empty" style="font-size:0.75rem;color:var(--pw-text-muted);" data-i18n="oracle.reports.no_lessons">Les le&ccedil;ons appara&icirc;tront apr&egrave;s la r&eacute;solution de pr&eacute;dictions</div></div>
+        </div>
+        <div class="pw-glass" style="padding:14px;">
+          <h4 style="font-size:0.8rem;margin-bottom:8px;color:var(--pw-text-muted);" data-i18n="oracle.reports.adjustments">Historique ajustements</h4>
+          <div id="adjustmentHistory"><div class="pw-empty" style="font-size:0.75rem;color:var(--pw-text-muted);" data-i18n="oracle.reports.no_adjustments">Aucun ajustement</div></div>
+        </div>
+      </div>
+      <div class="pw-glass" style="padding:14px;margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h4 style="font-size:0.8rem;color:var(--pw-text-muted);">
+            <span data-i18n="oracle.reports.thresholds">Seuils actifs (oracle_config)</span>
+            <span class="pw-info-icon" data-pw-tip-title="Config" data-pw-tip-key="oracle_config" onclick="PW.handleInfoClick(event)">?</span>
+          </h4>
+          <button class="pw-btn" style="font-size:0.72rem;padding:4px 10px;" onclick="resetAllConfig()" data-i18n="oracle.reports.reset_all">&#x21BA; R&eacute;initialiser tout</button>
+        </div>
+        <div id="currentThresholds"></div>
+      </div>
+      <div class="pw-glass" style="padding:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h4 style="font-size:0.82rem;color:var(--pw-text-secondary);">&#x1F4C4; Rapport hebdomadaire</h4>
+          <div style="display:flex;gap:8px;">
+            <select class="pw-filter-select" id="reportWeekSelect" onchange="loadReport()" style="font-size:0.75rem;"></select>
+            <button class="pw-btn pw-btn-accent" style="font-size:0.72rem;padding:4px 10px;" onclick="generateReport()">G&eacute;n&eacute;rer maintenant</button>
+          </div>
+        </div>
+        <div id="reportContent" style="font-size:0.8rem;line-height:1.6;color:var(--pw-text-secondary);">
+          <div class="pw-empty">S&eacute;lectionnez une semaine ou g&eacute;n&eacute;rez un rapport</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 8: Polymarket Simulator (Phase 9) -->
+    <div class="pw-oracle-tab-content" id="tab-polymarket">
+      <!-- Summary Cards -->
+      <div class="pw-summary-cards" id="simulatorSummaryCards" style="margin-bottom:10px;">
+        <div class="pw-summary-card">
+          <div class="pw-summary-card-value" id="simPnl">-</div>
+          <div class="pw-summary-card-label">P&amp;L Total</div>
+        </div>
+        <div class="pw-summary-card">
+          <div class="pw-summary-card-value" id="simWinRate">-</div>
+          <div class="pw-summary-card-label">Win Rate</div>
+        </div>
+        <div class="pw-summary-card">
+          <div class="pw-summary-card-value" id="simRoi">-</div>
+          <div class="pw-summary-card-label">ROI</div>
+        </div>
+        <div class="pw-summary-card">
+          <div class="pw-summary-card-value" id="simOpenBets">-</div>
+          <div class="pw-summary-card-label">Paris Ouverts</div>
+        </div>
+      </div>
+
+      <!-- Sub-tab Navigation -->
+      <div style="display:flex;gap:4px;margin-bottom:10px;flex-wrap:wrap;">
+        <button class="pw-btn pw-sim-tab-btn active" data-simtab="open" onclick="switchSimTab('open')">Paris ouverts</button>
+        <button class="pw-btn pw-sim-tab-btn" data-simtab="history" onclick="switchSimTab('history')">Historique</button>
+        <button class="pw-btn pw-sim-tab-btn" data-simtab="performance" onclick="switchSimTab('performance')">Performance</button>
+        <button class="pw-btn pw-sim-tab-btn" data-simtab="lessons" onclick="switchSimTab('lessons')">Le&ccedil;ons</button>
+      </div>
+
+      <!-- Sub-tab: Open Bets -->
+      <div id="simtab-open" class="pw-sim-content">
+        <div id="openBetsContainer">
+          <div class="pw-loading"><div class="pw-spinner"></div></div>
+        </div>
+      </div>
+
+      <!-- Sub-tab: History -->
+      <div id="simtab-history" class="pw-sim-content" style="display:none;">
+        <div style="margin-bottom:8px;">
+          <select class="pw-filter-select" id="historyStatusFilter" onchange="loadBetHistory()" style="font-size:0.72rem;">
+            <option value="">Tous</option>
+            <option value="won">Gagn&eacute;s</option>
+            <option value="lost">Perdus</option>
+          </select>
+        </div>
+        <div id="betHistoryContainer">
+          <div class="pw-loading"><div class="pw-spinner"></div></div>
+        </div>
+      </div>
+
+      <!-- Sub-tab: Performance -->
+      <div id="simtab-performance" class="pw-sim-content" style="display:none;">
+        <div class="pw-glass" style="padding:14px;margin-bottom:10px;">
+          <h4 style="font-size:0.82rem;color:var(--pw-text-secondary);margin-bottom:8px;">Courbe P&amp;L cumul&eacute;</h4>
+          <div class="pw-pnl-canvas-wrap" style="position:relative;height:200px;">
+            <canvas id="pnlCurveCanvas"></canvas>
+          </div>
+        </div>
+        <div class="pw-glass" style="padding:14px;margin-bottom:10px;">
+          <h4 style="font-size:0.82rem;color:var(--pw-text-secondary);margin-bottom:8px;">Performance par cat&eacute;gorie</h4>
+          <div id="categoryPerfTable"></div>
+        </div>
+        <div class="pw-perf-grid">
+          <div class="pw-glass" style="padding:14px;">
+            <h4 style="font-size:0.8rem;margin-bottom:8px;color:var(--pw-text-muted);">Meilleur pari</h4>
+            <div id="bestBetDisplay"></div>
+          </div>
+          <div class="pw-glass" style="padding:14px;">
+            <h4 style="font-size:0.8rem;margin-bottom:8px;color:var(--pw-text-muted);">Pire pari</h4>
+            <div id="worstBetDisplay"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-tab: Lessons -->
+      <div id="simtab-lessons" class="pw-sim-content" style="display:none;">
+        <div style="margin-bottom:8px;">
+          <select class="pw-filter-select" id="lessonTypeFilter" onchange="loadLessonsTab()" style="font-size:0.72rem;">
+            <option value="">Tous types</option>
+            <option value="good_call">Bon pari</option>
+            <option value="bad_entry">Mauvaise entr&eacute;e</option>
+            <option value="timing_error">Erreur timing</option>
+            <option value="wrong_analysis">Mauvaise analyse</option>
+            <option value="market_was_right">March&eacute; avait raison</option>
+          </select>
+        </div>
+        <div id="lessonsContainer">
+          <div class="pw-loading"><div class="pw-spinner"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 9: Tendances (Phase 8B) -->
+    <div class="pw-oracle-tab-content" id="tab-trends">
+      <div class="pw-glass" style="padding:14px;margin-bottom:10px;">
+        <h4 style="font-size:0.82rem;color:var(--pw-text-secondary);margin-bottom:6px;">&#x1F50D; Pics de recherche Google Trends</h4>
+        <p style="font-size:0.72rem;color:var(--pw-text-muted);margin-bottom:12px;">
+          Mots-cl&eacute;s dont l'int&eacute;r&ecirc;t de recherche d&eacute;passe 2x la moyenne sur 30 jours. Un pic pr&eacute;c&egrave;de souvent un &eacute;v&eacute;nement.
+        </p>
+        <div id="trendsSpikes">
+          <div class="pw-loading"><div class="pw-spinner"></div> Chargement tendances...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="pw-oracle-footer" id="oracleFooter">
+      <span>&#x1F50D; Detector: <span id="footerDetector">-</span></span>
+      <span>&#x1F916; Generator: <span id="footerGenerator">-</span></span>
+      <span>&#x2696;&#xFE0F; Resolver: <span id="footerResolver">-</span></span>
+      <span><span class="pw-socket-dot disconnected" id="footerSocketDot"></span> <span id="footerSocketLabel">D&eacute;connect&eacute;</span></span>
+    </div>
+
+    <!-- Prediction Detail Modal -->
+    <div class="pw-modal-overlay" id="predModal" style="display:none;" onclick="if(event.target===this)closePredModal()">
+      <div class="pw-modal pw-glass" id="predModalContent"></div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/ui.js"></script>
+  <script>PW.registerAllExplanations();</script>
+  <script src="/js/oracle.js"></script>
+</body>
+</html>

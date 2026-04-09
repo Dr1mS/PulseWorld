@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Carte mondiale - Pulse World</title>
+  <link rel="stylesheet" href="/css/pulseworld.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    .leaflet-popup-content-wrapper {
+      background: rgba(17, 24, 39, 0.95);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+      color: #f1f5f9;
+    }
+    .leaflet-popup-tip {
+      background: rgba(17, 24, 39, 0.95);
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    .leaflet-popup-close-button {
+      color: #f1f5f9 !important;
+    }
+    .leaflet-container {
+      background: #0a0e1a;
+    }
+  </style>
+</head>
+<body>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/navigation.js"></script>
+
+  <div class="pw-container">
+    <!-- Header -->
+    <div class="pw-glass pw-header">
+      <div>
+        <div class="pw-header-title">CARTE <span>MONDIALE</span></div>
+        <div style="font-size:0.75rem;color:var(--pw-text-muted);margin-top:2px;">
+          <span id="entityCount">0</span> entit&eacute;s suivies dans le monde
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input type="text" class="pw-filter-input" id="mapSearch" placeholder="Rechercher une entit&eacute;..." style="width:180px;">
+        <select class="pw-filter-select" id="filterCategory" onchange="filterMap()">
+          <option value="">Toutes cat&eacute;gories</option>
+          <option value="POLITICS">Politique</option>
+          <option value="TECH">Tech</option>
+          <option value="FINANCE">Finance</option>
+          <option value="MILITARY">D&eacute;fense</option>
+          <option value="ORGANIZATION">Organisations</option>
+        </select>
+        <select class="pw-filter-select" id="filterInfluence" onchange="filterMap()">
+          <option value="">Toute influence</option>
+          <option value="ULTRA">Ultra</option>
+          <option value="HIGH">&Eacute;lev&eacute;e</option>
+          <option value="MEDIUM">Moyenne</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Map -->
+    <div class="pw-map-container">
+      <div id="map"></div>
+    </div>
+
+    <!-- Region Stats -->
+    <div class="pw-glass pw-stats-bar" id="regionStats">
+      <div class="pw-loading"><div class="pw-spinner"></div></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/js/ui.js"></script>
+  <script src="/js/map-utils.js"></script>
+  <script>
+    let map;
+    let allEntities = [];
+    let markers = [];
+    let topEntitiesData = {};
+    let lastEventByEntity = {};
+
+    async function init() {
+      // Init map
+      map = L.map('map', {
+        center: [25, 10],
+        zoom: 2.5,
+        minZoom: 2,
+        maxZoom: 12,
+        zoomControl: true,
+        attributionControl: true
+      });
+
+      MapUtils.createDarkTileLayer().addTo(map);
+      MapUtils.createLegend().addTo(map);
+
+      // Load data
+      try {
+        const [entitiesRes, topRes, regionsRes, eventsRes] = await Promise.all([
+          PW.fetchAPI('/api/entities'),
+          PW.fetchAPI('/api/entities/top?hours=24&limit=120'),
+          PW.fetchAPI('/api/regions?hours=24'),
+          PW.fetchAPI('/api/events?limit=50')
+        ]);
+
+        allEntities = entitiesRes.data;
+        document.getElementById('entityCount').textContent = allEntities.length;
+
+        // Build event count map
+        for (const item of topRes.data) {
+          topEntitiesData[item.entity_id] = item.count;
+        }
+
+        // Build last event title map
+        if (eventsRes && eventsRes.data) {
+          for (const evt of eventsRes.data) {
+            var eids = evt.entity_ids || [];
+            for (var i = 0; i < eids.length; i++) {
+              if (!lastEventByEntity[eids[i]]) {
+                lastEventByEntity[eids[i]] = evt.title;
+              }
+            }
+          }
+        }
+
+        // Region stats
+        renderRegionStats(regionsRes.data);
+
+        // Add markers
+        addMarkers(allEntities);
+      } catch (e) {
+        console.error('Failed to load map data:', e);
+      }
+
+      // Map search handler
+      var searchInput = document.getElementById('mapSearch');
+      var searchTimer = null;
+      searchInput.addEventListener('input', function() {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(function() {
+          var q = searchInput.value.toLowerCase().trim();
+          if (!q) { filterMap(); return; }
+          var matches = allEntities.filter(function(e) {
+            return (e.name || '').toLowerCase().includes(q) || (e.id || '').toLowerCase().includes(q);
+          });
+          addMarkers(matches);
+          if (matches.length === 1 && matches[0].coordinates) {
+            map.setView([matches[0].coordinates.lat, matches[0].coordinates.lng], 6);
+          }
+        }, 300);
+      });
+    }
+
+    function addMarkers(entitiesToShow) {
+      // Clear existing markers
+      for (const m of markers) {
+        map.removeLayer(m);
+      }
+      markers = [];
+
+      for (const entity of entitiesToShow) {
+        if (!entity.coordinates) continue;
+
+        const eventCount = topEntitiesData[entity.id] || 0;
+        const lastTitle = lastEventByEntity[entity.id] || null;
+        const marker = MapUtils.createEntityMarker(entity, eventCount);
+        marker.bindPopup(MapUtils.createEntityPopup(entity, eventCount, lastTitle));
+        marker.addTo(map);
+        markers.push(marker);
+      }
+    }
+
+    function filterMap() {
+      const category = document.getElementById('filterCategory').value;
+      const influence = document.getElementById('filterInfluence').value;
+
+      let filtered = allEntities;
+      if (category) filtered = filtered.filter(e => e.category === category);
+      if (influence) filtered = filtered.filter(e => e.influence === influence);
+
+      addMarkers(filtered);
+    }
+
+    function renderRegionStats(regions) {
+      const container = document.getElementById('regionStats');
+      if (!regions || regions.length === 0) {
+        container.innerHTML = '<div class="pw-stat-item"><div class="pw-stat-value">0</div><div class="pw-stat-label">\u00c9v\u00e9nements aujourd\'hui</div></div>';
+        return;
+      }
+
+      const regionLabels = {
+        NORTH_AMERICA: 'Am. Nord',
+        EUROPE: 'Europe',
+        ASIA: 'Asie',
+        MIDDLE_EAST: 'Moyen-Orient',
+        LATIN_AMERICA: 'Am. Latine',
+        AFRICA: 'Afrique'
+      };
+
+      container.innerHTML = regions.map(r => {
+        const label = regionLabels[r.region] || r.region;
+        return '<div class="pw-stat-item">' +
+          '<div class="pw-stat-value">' + r.count + '</div>' +
+          '<div class="pw-stat-label">' + label + '</div>' +
+        '</div>';
+      }).join('');
+    }
+
+    init();
+  </script>
+</body>
+</html>

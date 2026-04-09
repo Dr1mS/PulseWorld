@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cat&eacute;gories - Pulse World</title>
+  <link rel="stylesheet" href="/css/pulseworld.css">
+</head>
+<body>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/navigation.js"></script>
+
+  <div class="pw-container">
+    <!-- Header -->
+    <div class="pw-glass pw-header">
+      <div>
+        <div class="pw-header-title">CATE<span>GORIES</span></div>
+        <div style="font-size:0.75rem;color:var(--pw-text-muted);margin-top:2px;">
+          &Eacute;v&eacute;nements group&eacute;s par domaine
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input type="text" class="pw-filter-input" id="filterSearch" placeholder="Rechercher une entit&eacute;..." oninput="renderCategories()" style="width:180px;">
+        <select class="pw-filter-select" id="filterInfluence" onchange="renderCategories()">
+          <option value="">Toute influence</option>
+          <option value="ULTRA">Ultra</option>
+          <option value="HIGH">&Eacute;lev&eacute;e</option>
+          <option value="MEDIUM">Moyenne</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Category Grid -->
+    <div class="pw-category-grid" id="categoryGrid">
+      <div class="pw-loading" style="grid-column:1/-1;"><div class="pw-spinner"></div> Chargement des cat&eacute;gories...</div>
+    </div>
+
+    <!-- Expanded Category Events -->
+    <div class="pw-glass" id="categoryDetail" style="display:none;">
+      <div class="pw-section-title" id="categoryDetailTitle"></div>
+      <div id="categoryEvents"></div>
+      <div class="pw-load-more" id="loadMore" style="display:none;">
+        <button class="pw-btn pw-btn-ghost pw-btn-sm" onclick="loadMoreCategoryEvents()">Charger plus</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/ui.js"></script>
+  <script>
+    const CATEGORY_CONFIG = {
+      POLITICS: { icon: '\u{1F3DB}\u{FE0F}', label: 'Politique', color: '#ef4444' },
+      TECH: { icon: '\u{1F4BB}', label: 'Technologie', color: '#06b6d4' },
+      FINANCE: { icon: '\u{1F4B0}', label: 'Finance', color: '#f59e0b' },
+      MILITARY: { icon: '\u{1F6E1}\u{FE0F}', label: 'D\u00e9fense', color: '#64748b' },
+      ORGANIZATION: { icon: '\u{1F30D}', label: 'Organisations', color: '#8b5cf6' }
+    };
+
+    let allEntities = [];
+    let categoryCounts = {};
+    let entitiesMap = new Map();
+    let selectedCategory = null;
+    let categoryPage = 1;
+    let categoryHasMore = true;
+
+    async function init() {
+      try {
+        const [entitiesRes, categoriesRes, topRes] = await Promise.all([
+          PW.fetchAPI('/api/entities'),
+          PW.fetchAPI('/api/categories?hours=24'),
+          PW.fetchAPI('/api/entities/top?hours=24&limit=120')
+        ]);
+
+        allEntities = entitiesRes.data;
+        for (const e of allEntities) entitiesMap.set(e.id, e);
+
+        // Build category event counts
+        for (const item of categoriesRes.data) {
+          categoryCounts[item.category] = item.count;
+        }
+
+        // Build entity event counts
+        const entityEventCounts = {};
+        for (const item of topRes.data) {
+          entityEventCounts[item.entity_id] = item.count;
+        }
+
+        // Store for use in rendering
+        window._entityEventCounts = entityEventCounts;
+
+        // Fetch top events per category (prefer AI-scored, fallback to recent)
+        window._topEventsByCategory = {};
+        try {
+          await Promise.all(Object.keys(CATEGORY_CONFIG).map(async function(cat) {
+            try {
+              var result = await PW.fetchAPI('/api/events?category=' + cat + '&min_score=40&limit=5');
+              if (result.data && result.data.length > 0) {
+                window._topEventsByCategory[cat] = result.data;
+              } else {
+                var fallback = await PW.fetchAPI('/api/events?category=' + cat + '&limit=5');
+                window._topEventsByCategory[cat] = fallback.data || [];
+              }
+            } catch(e) { window._topEventsByCategory[cat] = []; }
+          }));
+        } catch(e) { /* ignore */ }
+
+        renderCategories();
+      } catch (e) {
+        console.error('Failed to load categories:', e);
+        document.getElementById('categoryGrid').innerHTML = '<div style="color:var(--pw-error);padding:20px;">\u00c9chec du chargement des donn\u00e9es</div>';
+      }
+    }
+
+    function renderCategories() {
+      const influenceFilter = document.getElementById('filterInfluence').value;
+      const searchFilter = (document.getElementById('filterSearch').value || '').toLowerCase().trim();
+      const grid = document.getElementById('categoryGrid');
+
+      grid.innerHTML = Object.entries(CATEGORY_CONFIG).map(function(entry) {
+        const cat = entry[0];
+        const config = entry[1];
+
+        let categoryEntities = allEntities.filter(e => e.category === cat);
+        if (influenceFilter) {
+          categoryEntities = categoryEntities.filter(e => e.influence === influenceFilter);
+        }
+        if (searchFilter) {
+          categoryEntities = categoryEntities.filter(e =>
+            (e.name || '').toLowerCase().includes(searchFilter) ||
+            (e.title || '').toLowerCase().includes(searchFilter) ||
+            (e.id || '').toLowerCase().includes(searchFilter)
+          );
+        }
+
+        const eventCount = categoryCounts[cat] || 0;
+
+        // Top entities in this category (by event count)
+        const topInCategory = categoryEntities
+          .map(e => ({ ...e, eventCount: (window._entityEventCounts || {})[e.id] || 0 }))
+          .sort((a, b) => b.eventCount - a.eventCount)
+          .slice(0, 6);
+
+        const entityBadges = topInCategory.map(function(e) {
+          var countLabel = e.eventCount > 0 ? ' (' + e.eventCount + ')' : '';
+          return '<a href="/entity?id=' + e.id + '" class="pw-badge pw-badge-entity ' + e.category + '">' +
+            PW.escapeHtml(e.name) + countLabel +
+          '</a>';
+        }).join('');
+
+        return '<div class="pw-glass pw-category-card" onclick="selectCategory(\'' + cat + '\')" style="cursor:pointer;">' +
+          '<div class="pw-category-card-header">' +
+            '<div class="pw-category-card-title" style="color:' + config.color + ';">' +
+              config.icon + ' ' + config.label +
+            '</div>' +
+            '<div class="pw-category-card-count" style="color:' + config.color + ';">' + eventCount + '</div>' +
+          '</div>' +
+          '<div style="font-size:0.75rem;color:var(--pw-text-muted);">' +
+            categoryEntities.length + ' entit\u00e9s suivies' +
+          '</div>' +
+          '<div class="pw-category-entities">' + entityBadges + '</div>' +
+          (function() {
+            var topEvents = (window._topEventsByCategory || {})[cat] || [];
+            if (topEvents.length === 0) return '';
+            return '<div class="pw-category-top-events">' +
+              topEvents.slice(0, 5).map(function(e) {
+                var score = e.ai_analysis ? e.ai_analysis.impact_score : 0;
+                var scoreColor = score >= 80 ? '#ef4444' : score >= 60 ? '#f59e0b' : '#06b6d4';
+                var title = (e.title || '').length > 60 ? e.title.substring(0, 60) + '...' : e.title;
+                var timeAgo = PW.formatTimeAgo(e.published_at);
+                return '<div class="pw-category-event-item">' +
+                  '<span class="pw-category-event-score" style="color:' + scoreColor + ';">' + score + '</span>' +
+                  '<span class="pw-category-event-title">' + PW.escapeHtml(title) + '</span>' +
+                  '<span class="pw-category-event-time">' + timeAgo + '</span>' +
+                '</div>';
+              }).join('') +
+            '</div>';
+          })() +
+        '</div>';
+      }).join('');
+    }
+
+    function selectCategory(category) {
+      selectedCategory = category;
+      categoryPage = 1;
+      categoryHasMore = true;
+
+      const config = CATEGORY_CONFIG[category];
+      document.getElementById('categoryDetailTitle').innerHTML =
+        '<span style="color:' + config.color + ';">' + config.icon + ' ' + config.label + '</span> \u2014 \u00c9v\u00e9nements r\u00e9cents';
+      document.getElementById('categoryDetail').style.display = '';
+      document.getElementById('categoryEvents').innerHTML = '<div class="pw-loading"><div class="pw-spinner"></div></div>';
+
+      loadCategoryEvents();
+
+      // Scroll to detail
+      document.getElementById('categoryDetail').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    async function loadCategoryEvents() {
+      try {
+        const result = await PW.fetchAPI('/api/events?category=' + selectedCategory + '&page=' + categoryPage + '&limit=20');
+        const container = document.getElementById('categoryEvents');
+
+        if (categoryPage === 1) container.innerHTML = '';
+
+        if (result.data.length === 0 && categoryPage === 1) {
+          container.innerHTML = '<div style="padding:20px;text-align:center;color:var(--pw-text-muted);">Aucun \u00e9v\u00e9nement r\u00e9cent</div>';
+          return;
+        }
+
+        for (const event of result.data) {
+          container.insertAdjacentHTML('beforeend', PW.createEventCardHTML(event, entitiesMap));
+        }
+
+        categoryHasMore = result.pagination.hasNext;
+        document.getElementById('loadMore').style.display = categoryHasMore ? '' : 'none';
+      } catch (e) {
+        console.error('Failed to load category events:', e);
+      }
+    }
+
+    function loadMoreCategoryEvents() {
+      if (!categoryHasMore) return;
+      categoryPage++;
+      loadCategoryEvents();
+    }
+
+    init();
+  </script>
+</body>
+</html>

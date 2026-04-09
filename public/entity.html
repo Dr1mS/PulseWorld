@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Profil - Pulse World</title>
+  <link rel="stylesheet" href="/css/pulseworld.css">
+</head>
+<body>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/navigation.js"></script>
+
+  <div class="pw-container">
+    <!-- Profile Header -->
+    <div class="pw-glass pw-profile-header" id="profileHeader">
+      <div class="pw-loading"><div class="pw-spinner"></div> Chargement de l'entit&eacute;...</div>
+    </div>
+
+    <!-- Stats -->
+    <div class="pw-glass pw-stats-bar" id="profileStats" style="display:none;">
+      <div class="pw-stat-item">
+        <div class="pw-stat-value" id="stat24h">0</div>
+        <div class="pw-stat-label">&Eacute;v&eacute;nements 24h</div>
+      </div>
+      <div class="pw-stat-item">
+        <div class="pw-stat-value" id="stat7d">0</div>
+        <div class="pw-stat-label">&Eacute;v&eacute;nements 7j</div>
+      </div>
+      <div class="pw-stat-item">
+        <div class="pw-stat-value" id="statTotal">0</div>
+        <div class="pw-stat-label">Total &eacute;v&eacute;nements</div>
+      </div>
+      <div class="pw-stat-item">
+        <div class="pw-stat-value" id="statWiki">0</div>
+        <div class="pw-stat-label">&Eacute;ditions Wiki (24h)</div>
+      </div>
+      <div class="pw-stat-item" id="statAiImpactItem" style="display:none;">
+        <div class="pw-stat-value" id="statAiImpact">0</div>
+        <div class="pw-stat-label">Score IA moyen</div>
+      </div>
+    </div>
+
+    <!-- Top Sources -->
+    <div class="pw-glass" id="topSourcesSection" style="display:none;">
+      <div class="pw-section-title">Sources principales (7j)</div>
+      <div id="topSources" style="padding:14px;display:flex;gap:8px;flex-wrap:wrap;"></div>
+    </div>
+
+    <!-- Market Impact -->
+    <div class="pw-glass pw-market-impact" id="marketImpactSection" style="display:none;">
+      <div class="pw-section-title">Impact march&eacute;</div>
+      <div id="marketImpact" style="padding:14px;"></div>
+    </div>
+
+    <!-- Oracle Predictions -->
+    <div class="pw-glass" id="oraclePredSection" style="display:none;">
+      <div class="pw-section-title">&#x1F52E; Pr&eacute;dictions Oracle</div>
+      <div id="oraclePredWidget" style="padding:14px;"></div>
+    </div>
+
+    <!-- Top AI Impact Events (Phase 2B) -->
+    <div class="pw-glass" id="topAiEventsSection" style="display:none;">
+      <div class="pw-section-title">&Eacute;v&eacute;nements &agrave; fort impact (IA)</div>
+      <div id="topAiEvents" style="padding:14px;"></div>
+    </div>
+
+    <!-- Event Timeline -->
+    <div class="pw-glass">
+      <div class="pw-section-title">
+        Chronologie
+        <span id="timelineCount" style="float:right;font-weight:400;color:var(--pw-text-muted);font-size:0.75rem;text-transform:none;"></span>
+      </div>
+      <div class="pw-timeline" id="timeline">
+        <div class="pw-loading"><div class="pw-spinner"></div> Chargement des &eacute;v&eacute;nements...</div>
+      </div>
+      <div class="pw-load-more" id="loadMore" style="display:none;">
+        <button class="pw-btn pw-btn-ghost pw-btn-sm" onclick="loadMoreEvents()">Charger plus</button>
+      </div>
+    </div>
+
+    <!-- Wiki Activity -->
+    <div class="pw-glass" id="wikiSection" style="display:none;">
+      <div class="pw-section-title">Activit&eacute; Wikipedia</div>
+      <div id="wikiActivity" style="padding:14px;"></div>
+    </div>
+  </div>
+
+  <script src="/js/ui.js"></script>
+  <script>
+    let entityId = new URLSearchParams(window.location.search).get('id');
+    let entitiesMap = new Map();
+    let currentPage = 1;
+    let hasMore = true;
+
+    // ─── Entity Context (French pedagogical descriptions) ────
+    var ENTITY_CONTEXT = {
+      'donald-trump': {
+        role_explained: 'Pr\u00e9sident des \u00c9tats-Unis, la plus grande puissance \u00e9conomique mondiale. Ses d\u00e9cisions (tarifs douaniers, politique fiscale, r\u00e9gulation) impactent directement les march\u00e9s mondiaux.',
+        why_markets_care: 'Chaque d\u00e9claration peut faire bouger le S&P 500, le dollar et les march\u00e9s \u00e9mergents. Les tarifs douaniers affectent les cha\u00eenes d\u2019approvisionnement mondiales.',
+        power_level: 'critical'
+      },
+      'jerome-powell': {
+        role_explained: 'Pr\u00e9sident de la R\u00e9serve f\u00e9d\u00e9rale (Fed), la banque centrale am\u00e9ricaine. Il d\u00e9cide des taux d\u2019int\u00e9r\u00eat directeurs qui influencent le co\u00fbt du cr\u00e9dit dans le monde entier.',
+        why_markets_care: 'Les d\u00e9cisions de taux de la Fed impactent obligations, actions, immobilier et devises. Un mot de travers peut provoquer des mouvements de plusieurs %.',
+        power_level: 'critical'
+      },
+      'elon-musk': {
+        role_explained: 'PDG de Tesla, SpaceX et propri\u00e9taire de X (ex-Twitter). Figure cl\u00e9 de la tech, de l\u2019\u00e9nergie \u00e9lectrique et de l\u2019espace commercial.',
+        why_markets_care: 'Ses tweets et d\u00e9cisions font bouger Tesla ($TSLA), les cryptos (Dogecoin) et le sentiment tech. Aussi impliqu\u00e9 dans la politique via DOGE.',
+        power_level: 'critical'
+      },
+      'xi-jinping': {
+        role_explained: 'Pr\u00e9sident de la R\u00e9publique populaire de Chine, deuxi\u00e8me \u00e9conomie mondiale. Contr\u00f4le la politique \u00e9conomique, commerciale et technologique chinoise.',
+        why_markets_care: 'Les tensions sino-am\u00e9ricaines, la r\u00e9gulation tech chinoise et la politique mon\u00e9taire de la PBOC impactent les march\u00e9s asiatiques et mondiaux.',
+        power_level: 'critical'
+      },
+      'christine-lagarde': {
+        role_explained: 'Pr\u00e9sidente de la Banque Centrale Europ\u00e9enne (BCE). D\u00e9finit la politique mon\u00e9taire de la zone euro (20 pays).',
+        why_markets_care: 'Les taux de la BCE influencent l\u2019euro, les obligations europ\u00e9ennes et le co\u00fbt du cr\u00e9dit pour 350 millions de personnes.',
+        power_level: 'critical'
+      },
+      'jensen-huang': {
+        role_explained: 'PDG de NVIDIA, leader mondial des GPU et de l\u2019infrastructure IA. NVIDIA est devenue l\u2019une des entreprises les plus valoris\u00e9es au monde.',
+        why_markets_care: 'NVIDIA ($NVDA) est le barom\u00e8tre de la r\u00e9volution IA. Ses r\u00e9sultats trimestriels font bouger tout le secteur semi-conducteurs.',
+        power_level: 'high'
+      },
+      'vladimir-putin': {
+        role_explained: 'Pr\u00e9sident de la Russie. Ses d\u00e9cisions militaires et \u00e9nerg\u00e9tiques (gaz, p\u00e9trole) ont des r\u00e9percussions g\u00e9opolitiques majeures.',
+        why_markets_care: 'Le conflit en Ukraine, les sanctions et l\u2019approvisionnement \u00e9nerg\u00e9tique europ\u00e9en sont directement li\u00e9s \u00e0 ses d\u00e9cisions. Impact sur p\u00e9trole, gaz et march\u00e9s europ\u00e9ens.',
+        power_level: 'critical'
+      },
+      'emmanuel-macron': {
+        role_explained: 'Pr\u00e9sident de la France, deuxi\u00e8me \u00e9conomie de la zone euro. Acteur cl\u00e9 de la politique europ\u00e9enne et de la diplomatie internationale.',
+        why_markets_care: 'Les r\u00e9formes fiscales fran\u00e7aises, la stabilit\u00e9 politique et les positions europ\u00e9ennes influencent le CAC 40 et l\u2019euro.',
+        power_level: 'high'
+      },
+      'narendra-modi': {
+        role_explained: 'Premier ministre de l\u2019Inde, \u00e9conomie \u00e0 la croissance la plus rapide parmi les grandes puissances. Dirige les r\u00e9formes \u00e9conomiques indiennes.',
+        why_markets_care: 'L\u2019Inde attire massivement les investissements \u00e9trangers. Le Nifty 50 et la roupie r\u00e9agissent aux r\u00e9formes et \u00e0 la stabilit\u00e9 politique.',
+        power_level: 'high'
+      },
+      'warren-buffett': {
+        role_explained: 'PDG de Berkshire Hathaway, l\u00e9gende de l\u2019investissement. Ses positions et d\u00e9clarations sont suivies par des millions d\u2019investisseurs.',
+        why_markets_care: 'Quand Buffett ach\u00e8te ou vend une position, le march\u00e9 suit. Ses lettres annuelles sont analys\u00e9es comme des indicateurs macro.',
+        power_level: 'high'
+      },
+      'mark-zuckerberg': {
+        role_explained: 'PDG de Meta (Facebook, Instagram, WhatsApp). Dirige l\u2019une des plus grandes plateformes technologiques mondiales.',
+        why_markets_care: 'Meta ($META) est un poids lourd du S&P 500. Ses investissements dans l\u2019IA et le m\u00e9tavers impactent le secteur tech global.',
+        power_level: 'high'
+      },
+      'sam-altman': {
+        role_explained: 'PDG d\u2019OpenAI, cr\u00e9ateur de ChatGPT. Figure centrale de la r\u00e9volution de l\u2019intelligence artificielle g\u00e9n\u00e9rative.',
+        why_markets_care: 'Les avanc\u00e9es d\u2019OpenAI influencent NVIDIA, Microsoft ($MSFT) et tout le secteur IA. Chaque annonce red\u00e9finit les attentes du march\u00e9.',
+        power_level: 'high'
+      },
+      'jamie-dimon': {
+        role_explained: 'PDG de JPMorgan Chase, la plus grande banque am\u00e9ricaine. Consid\u00e9r\u00e9 comme le \u00ab banquier de Wall Street \u00bb.',
+        why_markets_care: 'Ses avertissements macro sont \u00e9cout\u00e9s par tout le secteur financier. JPMorgan ($JPM) est un barom\u00e8tre du syst\u00e8me bancaire mondial.',
+        power_level: 'high'
+      },
+      'mohammed-bin-salman': {
+        role_explained: 'Prince h\u00e9ritier d\u2019Arabie saoudite (MBS). Contr\u00f4le la politique p\u00e9troli\u00e8re via l\u2019OPEP+ et dirige la diversification \u00e9conomique (Vision 2030).',
+        why_markets_care: 'L\u2019Arabie saoudite d\u00e9termine les quotas OPEP+ qui fixent le prix du p\u00e9trole mondial. Aramco est la plus grande entreprise p\u00e9troli\u00e8re.',
+        power_level: 'critical'
+      },
+      'benjamin-netanyahu': {
+        role_explained: 'Premier ministre d\u2019Isra\u00ebl. Ses d\u00e9cisions militaires et diplomatiques impactent la stabilit\u00e9 du Moyen-Orient.',
+        why_markets_care: 'Les conflits au Moyen-Orient font monter le p\u00e9trole et l\u2019or (valeurs refuges). L\u2019instabilit\u00e9 r\u00e9gionale affecte les march\u00e9s mondiaux.',
+        power_level: 'high'
+      },
+      'kazuo-ueda': {
+        role_explained: 'Gouverneur de la Banque du Japon (BoJ). G\u00e8re la politique mon\u00e9taire de la troisi\u00e8me \u00e9conomie mondiale.',
+        why_markets_care: 'La fin des taux n\u00e9gatifs au Japon a provoqu\u00e9 des ondes de choc mondiales. Le yen et le Nikkei sont tr\u00e8s sensibles \u00e0 ses d\u00e9cisions.',
+        power_level: 'high'
+      },
+      'larry-fink': {
+        role_explained: 'PDG de BlackRock, le plus grand gestionnaire d\u2019actifs au monde (>10 000 milliards $). Influence majeure sur les flux de capitaux.',
+        why_markets_care: 'Les d\u00e9cisions d\u2019allocation de BlackRock d\u00e9placent des march\u00e9s entiers. Son adoption des ETF Bitcoin a l\u00e9gitim\u00e9 les cryptos institutionnellement.',
+        power_level: 'high'
+      },
+      'recep-erdogan': {
+        role_explained: 'Pr\u00e9sident de la T\u00fcrquie. Politique mon\u00e9taire peu orthodoxe (baisses de taux malgr\u00e9 l\u2019inflation) et r\u00f4le g\u00e9opolitique cl\u00e9.',
+        why_markets_care: 'La lire turque (TRY) est l\u2019une des devises les plus volatiles. Ses interventions sur la banque centrale cr\u00e9ent de l\u2019incertitude.',
+        power_level: 'medium'
+      },
+      'javier-milei': {
+        role_explained: 'Pr\u00e9sident de l\u2019Argentine. \u00c9conomiste libertarien menant des r\u00e9formes radicales (dollarisation, d\u00e9r\u00e9gulation massive).',
+        why_markets_care: 'Les obligations argentines et le peso (ARS) r\u00e9agissent fortement \u00e0 chaque r\u00e9forme. Son mod\u00e8le est observ\u00e9 par d\u2019autres \u00e9conomies \u00e9mergentes.',
+        power_level: 'medium'
+      },
+      'mukesh-ambani': {
+        role_explained: 'PDG de Reliance Industries, plus grande fortune d\u2019Asie. Contr\u00f4le t\u00e9l\u00e9coms (Jio), p\u00e9trochimie et retail en Inde.',
+        why_markets_care: 'Reliance est le poids lourd du Nifty 50. Ses investissements tech et \u00e9nergie signalent les tendances de l\u2019\u00e9conomie indienne.',
+        power_level: 'medium'
+      }
+    };
+
+    async function init() {
+      if (!entityId) {
+        document.getElementById('profileHeader').innerHTML = '<div style="padding:20px;color:var(--pw-error);">Aucun identifiant d\'entit\u00e9 sp\u00e9cifi\u00e9. Utilisez ?id=identifiant</div>';
+        return;
+      }
+
+      // Load all entities for badge rendering
+      try {
+        const allRes = await PW.fetchAPI('/api/entities');
+        for (const e of allRes.data) entitiesMap.set(e.id, e);
+      } catch (e) {}
+
+      // Load entity detail
+      try {
+        const data = await PW.fetchAPI('/api/entity/' + entityId);
+        renderProfile(data.entity, data.stats, data.wikiActivity);
+        if (data.marketData) renderMarketImpact(data.marketData);
+      } catch (e) {
+        document.getElementById('profileHeader').innerHTML = '<div style="padding:20px;color:var(--pw-error);">Entity not found: ' + PW.escapeHtml(entityId) + '</div>';
+        return;
+      }
+
+      // Load Oracle predictions for this entity
+      loadEntityOracle(entityId);
+
+      // Load events
+      loadEvents();
+    }
+
+    function renderProfile(entity, stats, wikiActivity) {
+      document.title = entity.name + ' - Pulse World';
+
+      document.getElementById('profileHeader').innerHTML = `
+        <div class="pw-profile-info">
+          <div class="pw-profile-name">${PW.escapeHtml(entity.name)}</div>
+          <div class="pw-profile-title">${PW.escapeHtml(entity.title)}</div>
+          <div class="pw-profile-badges">
+            <span class="pw-badge pw-badge-category ${entity.category}">${entity.category}</span>
+            <span class="pw-badge pw-badge-influence ${entity.influence}">${entity.influence}</span>
+            <span class="pw-badge" style="background:var(--pw-glass-bg-hover);color:var(--pw-text-secondary);">${entity.country}</span>
+            <span class="pw-badge" style="background:var(--pw-glass-bg-hover);color:var(--pw-text-secondary);">${entity.region}</span>
+          </div>
+          <div class="pw-profile-description" style="margin-top:12px;">${PW.escapeHtml(entity.description)}</div>
+        </div>
+      `;
+
+      // Entity context (pedagogical block)
+      var ctx = ENTITY_CONTEXT[entityId];
+      if (ctx) {
+        var levelLabels = { critical: 'Critique', high: '\u00c9lev\u00e9', medium: 'Mod\u00e9r\u00e9' };
+        var contextHtml = '<div class="pw-entity-context">' +
+          '<div class="pw-entity-context-label">Pourquoi cette personne compte</div>' +
+          '<div class="pw-entity-context-text">' + PW.escapeHtml(ctx.role_explained) + '</div>' +
+          '<div class="pw-entity-context-label" style="margin-top:10px;">Impact sur les march\u00e9s</div>' +
+          '<div class="pw-entity-context-text">' + PW.escapeHtml(ctx.why_markets_care) + '</div>' +
+          '<div style="margin-top:8px;">Influence march\u00e9s : <span class="pw-power-level ' + ctx.power_level + '">' + (levelLabels[ctx.power_level] || ctx.power_level) + '</span></div>' +
+        '</div>';
+        document.getElementById('profileHeader').insertAdjacentHTML('afterend', contextHtml);
+      }
+
+      // Stats
+      document.getElementById('profileStats').style.display = '';
+      PW.animateCounter('stat24h', stats.count24h || 0);
+      PW.animateCounter('stat7d', stats.count7d || 0);
+      PW.animateCounter('statTotal', stats.totalCount || 0);
+
+      // Wiki edits
+      var wikiEdits24h = 0;
+      if (wikiActivity && wikiActivity.length > 0) {
+        wikiEdits24h = wikiActivity[0].edit_count || 0;
+      }
+      PW.animateCounter('statWiki', wikiEdits24h);
+
+      // Top sources
+      if (stats.topSources && stats.topSources.length > 0) {
+        document.getElementById('topSourcesSection').style.display = '';
+        document.getElementById('topSources').innerHTML = stats.topSources.map(function(s) {
+          return '<div style="padding:6px 12px;background:var(--pw-glass-bg);border:1px solid var(--pw-glass-border);border-radius:var(--pw-radius-sm);font-size:0.8rem;">' +
+            '<span style="color:var(--pw-text-primary);font-weight:600;">' + PW.escapeHtml(s.source_name) + '</span>' +
+            '<span style="color:var(--pw-text-muted);margin-left:8px;">' + s.count + ' articles</span>' +
+          '</div>';
+        }).join('');
+      }
+
+      // Wiki activity chart (simple bar chart)
+      if (wikiActivity && wikiActivity.length > 1) {
+        document.getElementById('wikiSection').style.display = '';
+        var maxEdits = Math.max(...wikiActivity.map(w => w.edit_count), 1);
+        document.getElementById('wikiActivity').innerHTML = '<div style="display:flex;align-items:flex-end;gap:4px;height:100px;">' +
+          wikiActivity.slice(0, 14).reverse().map(function(w) {
+            var height = Math.max((w.edit_count / maxEdits) * 100, 2);
+            var color = w.edit_count >= 10 ? 'var(--pw-error)' : w.edit_count >= 5 ? 'var(--pw-warning)' : 'var(--pw-accent)';
+            return '<div style="flex:1;height:' + height + '%;background:' + color + ';border-radius:2px 2px 0 0;min-width:12px;" title="' + w.edit_count + ' \u00e9ditions"></div>';
+          }).join('') +
+        '</div>' +
+        '<div style="font-size:0.7rem;color:var(--pw-text-muted);margin-top:4px;">14 derni\u00e8res v\u00e9rifications (plus r\u00e9cent \u00e0 droite)</div>';
+      }
+    }
+
+    async function loadEvents() {
+      try {
+        var result = await PW.fetchAPI('/api/entity/' + entityId + '/events?page=' + currentPage + '&limit=30');
+        var timeline = document.getElementById('timeline');
+
+        if (currentPage === 1) timeline.innerHTML = '';
+
+        if (result.data.length === 0 && currentPage === 1) {
+          timeline.innerHTML = '<div style="padding:20px;color:var(--pw-text-muted);text-align:center;">Aucun \u00e9v\u00e9nement trouv\u00e9 pour cette entit\u00e9</div>';
+          return;
+        }
+
+        var sourceColors = {
+          rss: 'var(--pw-src-rss)',
+          gdelt: 'var(--pw-src-gdelt)',
+          reddit: 'var(--pw-src-reddit)',
+          wikipedia: 'var(--pw-src-wikipedia)',
+          hackernews: 'var(--pw-src-hackernews)'
+        };
+
+        for (var event of result.data) {
+          var dotColor = sourceColors[event.source] || 'var(--pw-accent)';
+          var timeAgo = PW.formatTimeAgo(event.published_at);
+          var titleHtml = event.source_url
+            ? '<a href="' + event.source_url + '" target="_blank" rel="noopener">' + PW.escapeHtml(event.title) + '</a>'
+            : PW.escapeHtml(event.title);
+
+          var entityBadges = (event.entity_ids || [])
+            .filter(function(id) { return id !== entityId; })
+            .map(function(id) {
+              var e = entitiesMap.get(id);
+              var name = e ? e.name : id;
+              var cat = e ? e.category : '';
+              return '<a href="/entity?id=' + id + '" class="pw-badge pw-badge-entity ' + cat + '">' + name + '</a>';
+            }).join('');
+
+          var otherSources = event.other_sources || [];
+          var sourcesBadgeHtml = '';
+          if (otherSources.length > 0) {
+            var srcList = otherSources.map(function(s) { return PW.escapeHtml(s.source_name || s.source); }).join(', ');
+            sourcesBadgeHtml = '<span class="pw-badge pw-badge-multisource" title="\u00c9galement via : ' + srcList + '">+' + otherSources.length + ' source' + (otherSources.length > 1 ? 's' : '') + '</span>';
+          }
+
+          // AI analysis badge (Phase 2B)
+          var aiImpactHtml = '';
+          var aiSummaryHtml = '';
+          if (event.ai_analysis) {
+            aiImpactHtml = PW.createImpactBadgeHTML(event.ai_analysis.impact_score);
+            if (event.ai_analysis.summary_fr) {
+              aiSummaryHtml = '<div class="pw-event-ai-summary">' + PW.escapeHtml(event.ai_analysis.summary_fr) + '</div>';
+            }
+          }
+
+          timeline.insertAdjacentHTML('beforeend',
+            '<div class="pw-timeline-item">' +
+              '<div class="pw-timeline-dot" style="background:' + dotColor + ';"></div>' +
+              '<div class="pw-timeline-content">' +
+                '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">' +
+                  '<span class="pw-badge pw-badge-source ' + event.source + '">' + event.source + '</span>' +
+                  '<span class="pw-source-name">' + PW.escapeHtml(event.source_name || '') + '</span>' +
+                  sourcesBadgeHtml +
+                  aiImpactHtml +
+                  '<span class="pw-time-ago">' + timeAgo + '</span>' +
+                '</div>' +
+                '<div style="font-size:0.88rem;font-weight:500;line-height:1.4;">' + titleHtml + '</div>' +
+                aiSummaryHtml +
+                (entityBadges ? '<div class="pw-event-entities" style="margin-top:6px;">' + entityBadges + '</div>' : '') +
+              '</div>' +
+            '</div>'
+          );
+        }
+
+        hasMore = result.pagination.hasNext;
+        document.getElementById('loadMore').style.display = hasMore ? '' : 'none';
+        document.getElementById('timelineCount').textContent = result.pagination.total + ' \u00e9v\u00e9nements';
+
+        // Compute AI stats from first page (Phase 2B)
+        if (currentPage === 1) {
+          var aiEvents = result.data.filter(function(e) { return e.ai_analysis; });
+          if (aiEvents.length > 0) {
+            var avgScore = Math.round(aiEvents.reduce(function(sum, e) { return sum + e.ai_analysis.impact_score; }, 0) / aiEvents.length);
+            document.getElementById('statAiImpactItem').style.display = '';
+            PW.animateCounter('statAiImpact', avgScore);
+
+            // Top 5 by impact
+            var top5 = aiEvents.slice().sort(function(a, b) { return b.ai_analysis.impact_score - a.ai_analysis.impact_score; }).slice(0, 5);
+            if (top5.length > 0) {
+              document.getElementById('topAiEventsSection').style.display = '';
+              document.getElementById('topAiEvents').innerHTML = top5.map(function(evt) {
+                var badge = PW.createImpactBadgeHTML(evt.ai_analysis.impact_score);
+                return '<div style="padding:6px 0;border-bottom:1px solid var(--pw-glass-border);font-size:0.82rem;">' +
+                  badge + ' ' + PW.escapeHtml((evt.title || '').substring(0, 80)) +
+                  (evt.ai_analysis.summary_fr ? '<div class="pw-event-ai-summary">' + PW.escapeHtml(evt.ai_analysis.summary_fr) + '</div>' : '') +
+                '</div>';
+              }).join('');
+            }
+          }
+        }
+      } catch (e) {
+        console.error('Failed to load events:', e);
+      }
+    }
+
+    function loadMoreEvents() {
+      if (!hasMore) return;
+      currentPage++;
+      loadEvents();
+    }
+
+    // ─── Market Impact ─────────────────────────────────────────
+
+    function renderMarketImpact(marketData) {
+      var section = document.getElementById('marketImpactSection');
+      var container = document.getElementById('marketImpact');
+      if (!section || !container || !marketData) return;
+
+      var tickers = marketData.tickers;
+      var prices = marketData.prices || [];
+      var correlations = marketData.correlations || [];
+
+      if (!tickers) return;
+
+      // Build price map
+      var priceMap = {};
+      prices.forEach(function(p) { priceMap[p.ticker] = p; });
+
+      var html = '';
+
+      // Primary ticker
+      if (tickers.primary) {
+        var p = priceMap[tickers.primary];
+        var name = PW.getTickerName(tickers.primary);
+        html += '<div class="pw-mi-primary">';
+        html += '<div class="pw-mi-ticker-symbol">' + PW.escapeHtml(tickers.primary) + '</div>';
+        html += '<div class="pw-mi-ticker-name">' + PW.escapeHtml(name) + '</div>';
+        if (p) {
+          var pct = p.change_pct || 0;
+          var cls = pct >= 0 ? 'up' : 'down';
+          var sign = pct >= 0 ? '+' : '';
+          var priceStr = p.price >= 1000 ? p.price.toLocaleString(undefined, {maximumFractionDigits:2}) : p.price.toFixed(2);
+          html += '<div class="pw-mi-price">' + priceStr + '</div>';
+          html += '<div class="pw-mi-change ' + cls + '">' + sign + pct.toFixed(2) + '%</div>';
+        } else {
+          html += '<div class="pw-mi-price" style="color:var(--pw-text-muted);">Pas encore de donn\u00e9es</div>';
+        }
+        html += '</div>';
+      }
+
+      // Secondary + indices as badges
+      var allSecondary = [...new Set([...(tickers.secondary || []), ...(tickers.indices || [])])];
+      if (allSecondary.length > 0) {
+        html += '<div class="pw-mi-secondary">';
+        allSecondary.forEach(function(ticker) {
+          var p = priceMap[ticker];
+          var name = PW.getTickerName(ticker);
+          var detail = '';
+          if (p) {
+            var pct = p.change_pct || 0;
+            var cls = pct >= 0 ? 'up' : 'down';
+            var sign = pct >= 0 ? '+' : '';
+            detail = ' <span class="pw-ticker-change ' + cls + '">' + sign + pct.toFixed(2) + '%</span>';
+          }
+          html += '<span class="pw-badge" style="background:var(--pw-glass-bg-hover);color:var(--pw-text-secondary);font-size:0.75rem;">' +
+            PW.escapeHtml(name) + detail + '</span>';
+        });
+        html += '</div>';
+      }
+
+      // Recent correlations (deduped by ticker+direction)
+      if (correlations.length > 0) {
+        html += '<div class="pw-mi-correlations">';
+        html += '<div style="font-size:0.8rem;font-weight:600;color:var(--pw-text-secondary);margin-bottom:8px;">Recent Correlations</div>';
+        var corrSeen = {};
+        var corrDeduped = [];
+        correlations.forEach(function(c) {
+          var key = c.ticker + '_' + c.direction;
+          if (!corrSeen[key]) {
+            corrSeen[key] = { count: 1, corr: c };
+            corrDeduped.push(c);
+          } else {
+            corrSeen[key].count++;
+          }
+        });
+        corrDeduped.slice(0, 5).forEach(function(c) {
+          var key = c.ticker + '_' + c.direction;
+          var dupCount = corrSeen[key].count;
+          var arrow = c.direction === 'UP' ? '\u{1F4C8}' : '\u{1F4C9}';
+          var cls = c.direction === 'UP' ? 'up' : 'down';
+          var sign = c.change_pct >= 0 ? '+' : '';
+          var name = PW.getTickerName(c.ticker);
+          var timeAgo = PW.formatTimeAgo(c.detected_at);
+          var dupLabel = dupCount > 1 ? ' (x' + dupCount + ')' : '';
+          html += '<div class="pw-mi-corr-item">' +
+            '<span>' + arrow + ' ' + PW.escapeHtml(name) + '</span>' +
+            '<span class="pw-ticker-change ' + cls + '">' + sign + c.change_pct.toFixed(2) + '%</span>' +
+            '<span class="pw-badge pw-badge-confidence ' + c.confidence + '">' + c.confidence + '</span>' +
+            '<span class="pw-time-ago">' + timeAgo + dupLabel + '</span>' +
+          '</div>';
+        });
+        html += '</div>';
+      }
+
+      if (html) {
+        container.innerHTML = html;
+        section.style.display = '';
+      }
+    }
+
+    async function loadEntityOracle(eid) {
+      try {
+        var res = await PW.fetchAPI('/api/oracle/entity/' + encodeURIComponent(eid) + '/stats');
+        var section = document.getElementById('oraclePredSection');
+        var container = document.getElementById('oraclePredWidget');
+        if (!section || !container) return;
+        if (!res.stats || res.stats.total === 0) return;
+
+        section.style.display = '';
+        var s = res.stats;
+        var preds = res.predictions || [];
+
+        var html = '';
+        // Predictions list
+        for (var i = 0; i < preds.length; i++) {
+          var p = preds[i];
+          var probPct = Math.round(p.probability * 100);
+          var probClr = probPct >= 70 ? '#10b981' : probPct >= 40 ? '#f59e0b' : '#ef4444';
+          html += '<div class="pw-oracle-widget-item">';
+          html += '<div class="pw-oracle-widget-dot pending"></div>';
+          html += '<div class="pw-oracle-widget-item-title">' + PW.escapeHtml(p.title) + '</div>';
+          html += '<div class="pw-oracle-widget-item-prob" style="color:' + probClr + ';">' + probPct + '%</div>';
+          html += '</div>';
+        }
+
+        // Track record
+        var resolved = (s.confirmed || 0) + (s.infirmed || 0);
+        if (resolved > 0) {
+          var rate = Math.round(s.confirmed / resolved * 100);
+          html += '<div class="pw-oracle-widget-track">Fiabilit\u00e9 Oracle : ' + s.confirmed + '/' + resolved + ' confirm\u00e9es (' + rate + '%)</div>';
+        }
+
+        if (s.avg_brier != null) {
+          var cls = s.avg_brier < 0.15 ? 'pw-brier-good' : s.avg_brier < 0.30 ? 'pw-brier-ok' : 'pw-brier-bad';
+          html += '<div style="font-size:0.7rem;color:var(--pw-text-muted);margin-top:2px;">Brier: <span class="' + cls + '">' + s.avg_brier.toFixed(3) + '</span></div>';
+        }
+
+        html += '<div class="pw-oracle-widget-footer"><a href="/oracle">Voir l\u2019Oracle \u2192</a></div>';
+        container.innerHTML = html;
+      } catch (e) { /* Oracle not available for this entity */ }
+    }
+
+    init();
+  </script>
+</body>
+</html>

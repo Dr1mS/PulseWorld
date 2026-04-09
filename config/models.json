@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "ollamaUrl": "http://localhost:11434",
+  "swapCooldownMs": 5000,
+  "healthCheckIntervalMs": 300000,
+  "tiers": {
+    "t1": {
+      "model": "qwen2.5:7b-instruct-q4_K_M",
+      "timeout": 120000,
+      "maxPerHour": 120,
+      "cooldownMs": 2000,
+      "maxQueueSize": 500
+    },
+    "t2": {
+      "model": "qwen2.5:14b-instruct-Q8_0",
+      "timeout": 180000,
+      "maxPerHour": 30,
+      "cooldownMs": 8000,
+      "maxQueueSize": 50
+    }
+  },
+  "quietHours": { "start": 0, "end": 6 },
+  "fallbackBehavior": "downgrade"
+}
